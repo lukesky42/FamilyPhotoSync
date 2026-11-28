@@ -57,8 +57,8 @@ cd android
 Quality gates expected before a change is done:
 
 - `dotnet build` → 0 warnings, 0 errors.
-- `dotnet test` → all green (72 tests today).
-- `:app:assembleDebug` succeeds, `:app:testDebugUnitTest` green (33 tests), `:app:lintDebug` **0 errors**
+- `dotnet test` → all green (74 tests today).
+- `:app:assembleDebug` succeeds, `:app:testDebugUnitTest` green (38 tests), `:app:lintDebug` **0 errors**
   (dependency-version notices are acceptable).
 
 ### Why the test fixture matters
@@ -73,9 +73,10 @@ registration or a Razor Page that throws will fail the suite:
 | `AssetStorageServiceTests` | date routing (month + day layout), per-device subfolder, dedup, collision rename, hash mismatch, traversal, label sanitising, mapped-drive rejection |
 | `NasPathTests` | UNC validation, containment, extension/kind classification |
 | `SyncApiTests` | auth, heartbeat, verify, policy schedule payload, 400/503 paths, `/healthz`, dashboard render |
+| `ChunkedUploadTests` | uploads without a `Content-Length` (the Android stale-size fallback) are stored intact, and a bad hash is still rejected |
 | `AdminPagesTests` | settings persistence (encrypted, masked), mapping CRUD validation |
 | `GalleryAndAuthTests` | admin redirect + login/logout, gallery month index, month page, thumbnails, download, gallery path traversal |
-| android `OnboardingPayloadTest`, `SchedulingTest`, `SyncLogTest` | QR payload contract, config round-trip, `SchedulePlanner` daily/weekly arithmetic, ledger keys, upload-log capping/merging |
+| android `OnboardingPayloadTest`, `SchedulingTest`, `SyncLogTest`, `TransferErrorsTest` | QR payload contract, config round-trip, `SchedulePlanner` daily/weekly arithmetic, ledger keys, upload-log capping/merging, stale `Content-Length` detection |
 
 When you add behaviour, add a focused test in the closest existing file; prefer the real pipeline over
 mocks.

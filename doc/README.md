@@ -45,7 +45,7 @@ Two pipelines write into the same archive on the NAS; a public gallery reads it 
 | --- | --- | --- |
 | Core library | [`src/FamilyPhotoSync.Core`](../src/FamilyPhotoSync.Core) | Storage pipeline, EF Core catalog, SMB session, settings, e-mail |
 | Server | [`src/FamilyPhotoSync.Server`](../src/FamilyPhotoSync.Server) | ASP.NET Core host: Razor Pages admin UI (cookie auth), Android API, public gallery, background workers |
-| Android client | [`android`](../android) | Kotlin/Compose app: optional scheduled streaming uploads, QR onboarding, manual backup/cleanup |
+| Android client | [`android`](../android) | Kotlin/Compose app: optional scheduled streaming uploads, QR onboarding, manual backup/cleanup, upload log |
 | Tests | [`tests/FamilyPhotoSync.Tests`](../tests/FamilyPhotoSync.Tests) | xUnit: pipeline, path rules, API, admin pages, auth, gallery |
 | Client tests | [`android/app/src/test`](../android/app/src/test) | JVM tests: payload parsing, schedule arithmetic, ledger keys |
 

@@ -149,6 +149,7 @@ Kotlin + Jetpack Compose (Material 3), OkHttp streaming, WorkManager, CameraX/ZX
 | Onboarding | QR scanner (`CameraX` + ZXing) reading `{"v","name","url","token","retentionDays"}`, plus manual entry |
 | Local deletion | **Delete verified copies** on the Dashboard removes every verified copy on demand; the retention window additionally drives an automatic reminder; Android 11+ shows one `MediaStore.createDeleteRequest` dialog for the whole batch (silent deletion of other apps' media is not permitted by the OS) |
 | Upload log | **Log** tab: one line per failed file (name, size, HTTP status, reason, attempts), run-level errors, **Copy**/**Clear**; capped at 200 entries, cleared on un-enrol |
+| Stale file sizes | the declared `Content-Length` is the **measured** provider length; a mismatch (*expected N bytes but received M*, typical for edited screenshots) triggers one chunked retry, so such a file no longer blocks the pass |
 
 ### Building
 
@@ -177,8 +178,8 @@ sdk.dir=C\:\\path\\to\\android-sdk
 ## Tests
 
 ```powershell
-dotnet test                                       # server + pipeline (72 tests)
-cd android; .\gradlew.bat :app:testDebugUnitTest  # client JVM tests (33 tests)
+dotnet test                                       # server + pipeline (74 tests)
+cd android; .\gradlew.bat :app:testDebugUnitTest  # client JVM tests (38 tests)
 ```
 
 Server tests cover the storage pipeline (date routing in both layouts, per-device target folders, dedup,

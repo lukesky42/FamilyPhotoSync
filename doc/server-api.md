@@ -52,7 +52,7 @@ Streams one file into the atomic staging writer. The body is the raw file, never
 | `X-File-Name` | yes | Percent-encode non-ASCII (`My%20Photo.jpg`). A leading path is stripped |
 | `X-Sha256` | when `AndroidClientPolicy:RequireSha256Header` (default `true`) | Lower/upper-case hex of the file's SHA-256 |
 | `X-Captured-Utc` | no | `yyyy-MM-dd'T'HH:mm:ss` wall-clock capture time, used when the file has no EXIF date |
-| `Content-Length` | recommended | Checked against `MaxUploadBytes` before reading |
+| `Content-Length` | recommended | Checked against `MaxUploadBytes` before reading. A chunked body (no length) is accepted: the Android client falls back to it when the provider reports a stale file size, and Kestrel still enforces `MaxRequestBodySize` |
 
 ### Behaviour
 
@@ -247,7 +247,8 @@ blocks on a network call.
 | Topic | Rule |
 | --- | --- |
 | Content type | Responses are `application/json` (errors: `application/problem+json`); uploads accept any `Content-Type` |
-| Size limit | `AndroidClientPolicy:MaxUploadBytes` (Kestrel + explicit check) |
+| Size limit | `AndroidClientPolicy:MaxUploadBytes` (Kestrel + explicit check when `Content-Length` is present) |
+| Chunked uploads | A body without `Content-Length` is valid (`Transfer-Encoding: chunked`); the hash check still protects against truncation |
 | Concurrency | Ingest is serialized inside the process; parallel uploads queue at the commit lock |
 | Retries | Safe to retry any request: identical bytes become a `200 duplicate` |
 | Auth | `/api/sync/*` = device token; `/gallery/*` + `/healthz` = anonymous; admin UI = cookie from `/Login` |

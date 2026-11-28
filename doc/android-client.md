@@ -66,6 +66,11 @@ If media access is missing the worker stops immediately with the message
    - SHA-256 of the original stream;
    - `GET /api/sync/verify` → if present, mark verified (no upload);
    - else `POST /api/sync/upload` with `X-File-Name`, `X-Sha256`, `X-Captured-Utc`;
+     the `Content-Length` is the **measured** provider length (`openAssetFileDescriptor(...).length`),
+     not the cached MediaStore `SIZE`. If OkHttp still aborts with
+     *expected N bytes but received M* (an edited screenshot whose MediaStore row is stale, or a
+     provider that streams a different length than it reports), the file is re-posted **once** as a
+     chunked body with no length at all — see [Upload log](#upload-log);
    - `stored`/`duplicate` → mark verified; `401` → abort the pass and ask for a new QR.
 7. Persist summary (`lastRunSummary`, `lastRunAtMs`, `lastError`).
 8. Return the verified items older than the retention horizon as *deletable*.
@@ -114,9 +119,16 @@ server's Activity page shows the request side, the phone shows the file side.
 | Cap | The newest **200** entries are kept (oldest dropped) |
 
 Sources of the message text: [`FailureMessages`](../android/app/src/main/java/net/familyphotosync/app/sync/FailureMessages.kt)
-turns transport errors into actionable text (`network security policy`, `TLS error …`), [`ApiException`](../android/app/src/main/java/net/familyphotosync/app/net/SyncApiClient.kt)
+turns transport errors into actionable text (`network security policy`, `TLS error …`, *file changed on the phone after it was scanned…*), [`ApiException`](../android/app/src/main/java/net/familyphotosync/app/net/SyncApiClient.kt)
 keeps `HTTP <code> <reason>: <server body>` (e.g. `HTTP 503 Service Unavailable: {"status":"nasUnavailable", …}`),
 and unexpected exceptions fall back to their own message.
+
+> **`expected N bytes but received M`** — OkHttp's request-body check against the declared
+> `Content-Length`. It means the phone cached a stale file size (typical after editing a screenshot)
+> or the provider streams a different length than it reports. The client measures the real length
+> before uploading and re-posts the file once without a fixed length, so a single occurrence is
+> expected to heal itself and never reach the log; if it does, re-save the picture so MediaStore
+> refreshes its size.
 
 | Action | Effect |
 | --- | --- |
@@ -228,7 +240,7 @@ sdk.dir=C\:\\path\\to\\android-sdk
 ```powershell
 cd android
 .\gradlew.bat :app:assembleDebug          # app\build\outputs\apk\debug\app-debug.apk
-.\gradlew.bat :app:testDebugUnitTest      # 33 JVM tests
+.\gradlew.bat :app:testDebugUnitTest      # 38 JVM tests
 .\gradlew.bat :app:lintDebug              # 0 errors required
 adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```

@@ -53,6 +53,12 @@ class SyncApiClient(
     /**
      * Streams [uri] to the server. [onProgress] receives the number of bytes written so far.
      * Returns the parsed upload response; the SHA-256 mismatch case surfaces as a 422 [ApiException].
+     *
+     * The declared `Content-Length` is the **measured** provider length, not the cached MediaStore
+     * size: screenshots that were edited or re-saved often report a stale `SIZE`, and a wrong
+     * `Content-Length` makes OkHttp abort with *expected N bytes but received M*. When the length
+     * turns out to be wrong anyway (a provider that streams more than it reports), the upload is
+     * retried once as a chunked body, which carries no length at all.
      */
     suspend fun upload(
         config: ServerConfig,
@@ -64,7 +70,29 @@ class SyncApiClient(
         sha256: String,
         onProgress: (Long) -> Unit = {},
     ): UploadResponse = withContext(Dispatchers.IO) {
-        val body = ContentUriRequestBody(resolver, uri, sizeBytes, onProgress)
+        val measured = exactLength(resolver, uri)
+        val declared = measured ?: sizeBytes
+
+        try {
+            postUpload(config, resolver, uri, fileName, capturedAtLocal, sha256, declared, onProgress)
+        } catch (ex: IOException) {
+            if (!TransferErrors.isSizeMismatch(ex)) throw ex
+
+            postUpload(config, resolver, uri, fileName, capturedAtLocal, sha256, UNKNOWN_LENGTH, onProgress)
+        }
+    }
+
+    private suspend fun postUpload(
+        config: ServerConfig,
+        resolver: ContentResolver,
+        uri: Uri,
+        fileName: String,
+        capturedAtLocal: String,
+        sha256: String,
+        declaredLength: Long,
+        onProgress: (Long) -> Unit,
+    ): UploadResponse = withContext(Dispatchers.IO) {
+        val body = ContentUriRequestBody(resolver, uri, declaredLength, onProgress)
         val request = requestBuilder(config, "/api/sync/upload")
             .header("X-File-Name", Uri.encode(fileName))
             .header("X-Sha256", sha256)
@@ -74,6 +102,11 @@ class SyncApiClient(
 
         execute(request) { responseBody -> json.decodeFromString<UploadResponse>(responseBody) }
     }
+
+    /** Authoritative byte count of [uri] from the provider, or `null` when it cannot be measured. */
+    private fun exactLength(resolver: ContentResolver, uri: Uri): Long? = runCatching {
+        resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+    }.getOrNull()?.takeIf { it > 0 }
 
     /** Streaming SHA-256 of the original bytes; blocks on disk I/O only. */
     suspend fun computeSha256(resolver: ContentResolver, uri: Uri): String = withContext(Dispatchers.IO) {
@@ -114,13 +147,14 @@ class SyncApiClient(
     private class ContentUriRequestBody(
         private val resolver: ContentResolver,
         private val uri: Uri,
-        private val sizeBytes: Long,
+        private val declaredLength: Long,
         private val onProgress: (Long) -> Unit,
     ) : RequestBody() {
 
         override fun contentType(): MediaType? = null
 
-        override fun contentLength(): Long = sizeBytes
+        /** `-1` makes OkHttp frame the body as `Transfer-Encoding: chunked`. */
+        override fun contentLength(): Long = declaredLength
 
         override fun writeTo(sink: BufferedSink) {
             val input = resolver.openInputStream(uri) ?: throw IOException("Cannot open $uri")
@@ -148,6 +182,9 @@ class SyncApiClient(
 
     companion object {
         val CapturedAtFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+
+        /** OkHttp sends a chunked body when the request body reports an unknown length. */
+        private const val UNKNOWN_LENGTH = -1L
 
         private val EMPTY_BODY = ByteArray(0).toRequestBody("application/octet-stream".toMediaType())
 
