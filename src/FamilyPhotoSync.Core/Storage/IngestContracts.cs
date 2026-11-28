@@ -10,6 +10,12 @@ public sealed class IngestRequest
     /// <summary>Device or source label used as the leaf folder (e.g. <c>LucaPhone</c>).</summary>
     public required string SourceLabel { get; init; }
 
+    /// <summary>
+    /// Folder under the date folders. <c>null</c> uses <see cref="SourceLabel"/>; empty string stores
+    /// files directly under <c>{yyyy}/{MM}</c>; nested values like <c>Family/Luca</c> are allowed.
+    /// </summary>
+    public string? TargetSubfolder { get; init; }
+
     /// <summary>UNC root of the share, e.g. <c>\\192.168.1.50\FamilyPhotos</c>.</summary>
     public required string TargetNasRoot { get; init; }
 

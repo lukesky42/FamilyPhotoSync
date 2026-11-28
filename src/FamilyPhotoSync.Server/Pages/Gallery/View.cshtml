@@ -1,0 +1,47 @@
+@page
+@model FamilyPhotoSync.Server.Pages.Gallery.GalleryViewModel
+@{
+    ViewData["Title"] = Model.FileName;
+}
+
+<div class="page-head">
+    <div>
+        <h1 style="font-size: 1.2rem;">@Model.FileName</h1>
+        <p class="subtitle">
+            @(string.IsNullOrEmpty(Model.Folder) ? "month folder" : Model.Folder)
+            · @DisplayFormat.Bytes(Model.SizeBytes)
+            · @Model.LastWriteLocal.ToString("yyyy-MM-dd HH:mm")
+        </p>
+    </div>
+    <div class="actions">
+        <a class="btn" asp-page="/Gallery/Month" asp-route-year="@Model.Year" asp-route-month="@Model.Month">← Back to the month</a>
+        <a class="btn btn-primary"
+           href="/gallery/download?path=@Uri.EscapeDataString(Model.RelativePath)">Download original</a>
+    </div>
+</div>
+
+<section class="card">
+    @if (Model.IsVideo)
+    {
+        <video class="gallery-lightbox" style="width: 100%;" controls preload="metadata"
+               src="/gallery/download?inline=true&path=@Uri.EscapeDataString(Model.RelativePath)"></video>
+    }
+    else if (Model.IsPreviewable)
+    {
+        <div class="gallery-lightbox">
+            <img src="/gallery/download?inline=true&path=@Uri.EscapeDataString(Model.RelativePath)"
+                 alt="@Model.FileName" />
+        </div>
+        <p class="subtitle">
+            Full resolution is served straight from the NAS. If the browser cannot display this format,
+            use <a href="/gallery/download?path=@Uri.EscapeDataString(Model.RelativePath)">Download original</a>.
+        </p>
+    }
+    else
+    {
+        <p class="empty">
+            This format (for example HEIC or a RAW file) cannot be previewed in the browser.
+            <a href="/gallery/download?path=@Uri.EscapeDataString(Model.RelativePath)">Download the original</a>.
+        </p>
+    }
+</section>

@@ -8,6 +8,7 @@ Complete documentation for the self-hosted household photo/video backup platform
 | I want to… | Read |
 | --- | --- |
 | Install it and get the first photo backed up | [usage.md](./usage.md) |
+| Browse the photos from a TV/tablet browser | [usage.md §5.4](./usage.md#54-public-gallery) |
 | Look up a setting | [configuration.md](./configuration.md) |
 | Understand how the pieces fit together | [architecture.md](./architecture.md) |
 | See exactly what happens to a file | [storage-pipeline.md](./storage-pipeline.md) |
@@ -21,21 +22,21 @@ Complete documentation for the self-hosted household photo/video backup platform
 
 ## What the system does
 
-Two pipelines write into the same archive on the NAS:
+Two pipelines write into the same archive on the NAS; a public gallery reads it back:
 
 ```
                      ┌──────────────────────────────┐
  3 Android phones ──▶│  /api/sync/upload (HTTP)     │──┐
- (daily, Wi-Fi only) │  SHA-256 verified, streamed  │  │
+ (scheduled, Wi-Fi)  │  SHA-256 verified, streamed  │  │
                      └──────────────────────────────┘  │      ┌───────────────────┐
                                                        ├─────▶│ Atomic .tmp write │
                      ┌──────────────────────────────┐  │      │ SHA-256 dedup     │
  Desktop folders ───▶│ StagingIngestWorker (poll)   │──┘      │ Date routing      │
  (iCloud, Dropbox…)  └──────────────────────────────┘         └─────────┬─────────┘
                                                                         │
-                                          \\NAS\Share\YYYY\MM\DD\Label\file.jpg
+                                     \\NAS\Share\YYYY\MM\<target folder>\file.jpg
                                                                         │
-                                              SQLite catalog + Web Admin UI + daily e-mail digest
+                    SQLite catalog + admin UI (password) + digest + public gallery /Gallery
 ```
 
 ## Components at a glance
@@ -43,10 +44,10 @@ Two pipelines write into the same archive on the NAS:
 | Component | Project | Purpose |
 | --- | --- | --- |
 | Core library | [`src/FamilyPhotoSync.Core`](../src/FamilyPhotoSync.Core) | Storage pipeline, EF Core catalog, SMB session, settings, e-mail |
-| Server | [`src/FamilyPhotoSync.Server`](../src/FamilyPhotoSync.Server) | ASP.NET Core host: Razor Pages UI, Android API, background workers |
-| Android client | [`android`](../android) | Kotlin/Compose app: scheduled streaming uploads, QR onboarding, local cleanup |
-| Tests | [`tests/FamilyPhotoSync.Tests`](../tests/FamilyPhotoSync.Tests) | xUnit: pipeline, path rules, API + admin pages |
-| Client tests | [`android/app/src/test`](../android/app/src/test) | JVM tests: payload parsing, scheduling, ledger keys |
+| Server | [`src/FamilyPhotoSync.Server`](../src/FamilyPhotoSync.Server) | ASP.NET Core host: Razor Pages admin UI (cookie auth), Android API, public gallery, background workers |
+| Android client | [`android`](../android) | Kotlin/Compose app: optional scheduled streaming uploads, QR onboarding, manual backup/cleanup |
+| Tests | [`tests/FamilyPhotoSync.Tests`](../tests/FamilyPhotoSync.Tests) | xUnit: pipeline, path rules, API, admin pages, auth, gallery |
+| Client tests | [`android/app/src/test`](../android/app/src/test) | JVM tests: payload parsing, schedule arithmetic, ledger keys |
 
 ## Requirement coverage
 
@@ -55,17 +56,20 @@ Two pipelines write into the same archive on the NAS:
 | §2.1 .NET 10 host, SQLite on local disk, Data Protection secrets, MetadataExtractor, MailKit | [`Program.cs`](../src/FamilyPhotoSync.Server/Program.cs), [`SecretProtector.cs`](../src/FamilyPhotoSync.Core/Security/SecretProtector.cs) |
 | §2.2 Android client (Compose, OkHttp streaming, WorkManager → foreground service, MediaStore originals, QR onboarding) | [`android/app/src/main/java/net/familyphotosync/app`](../android/app/src/main/java/net/familyphotosync/app) |
 | §3.1 UNC-only targets, `ISmbSessionManager`, `WNetAddConnection2`, auto-recovery, no secrets in logs | [`Smb/ISmbSessionManager.cs`](../src/FamilyPhotoSync.Core/Smb/ISmbSessionManager.cs), [`Storage/NasPath.cs`](../src/FamilyPhotoSync.Core/Storage/NasPath.cs) |
-| §3.2 `{YYYY}/{MM}/{DD}/{Label}` routing by EXIF creation date | [`Storage/MediaDateResolver.cs`](../src/FamilyPhotoSync.Core/Storage/MediaDateResolver.cs) |
+| §3.2 date routing by EXIF creation date — `{YYYY}/{MM}/{target}` (month layout), `{YYYY}/{MM}/{DD}` optional | [`Storage/MediaDateResolver.cs`](../src/FamilyPhotoSync.Core/Storage/MediaDateResolver.cs), [`Storage/ArchivePathBuilder.cs`](../src/FamilyPhotoSync.Core/Storage/ArchivePathBuilder.cs) |
 | §3.3 `.tmp` staging, streaming SHA-256, `422` on mismatch, dedup, `_hash6` collision rename, atomic commit | [`Storage/AssetStorageService.cs`](../src/FamilyPhotoSync.Core/Storage/AssetStorageService.cs) |
 | §4 Multi-folder staging ingestor with mappings, settle delay, post-ingest action | [`Services/StagingIngestRunner.cs`](../src/FamilyPhotoSync.Core/Services/StagingIngestRunner.cs) |
 | Daily e-mail digest | [`Services/DigestService.cs`](../src/FamilyPhotoSync.Core/Services/DigestService.cs) |
+| Admin UI behind an application password | [`Infrastructure/AdminAuthRequirement.cs`](../src/FamilyPhotoSync.Server/Infrastructure/AdminAuthRequirement.cs), [`Pages/Login.cshtml`](../src/FamilyPhotoSync.Server/Pages/Login.cshtml) |
+| Per-device target folder + schedule (daily/weekly) | [`Pages/Devices/Edit.cshtml`](../src/FamilyPhotoSync.Server/Pages/Devices/Edit.cshtml) |
+| Public gallery with preview and download | [`Pages/Gallery`](../src/FamilyPhotoSync.Server/Pages/Gallery), [`Api/GalleryApi.cs`](../src/FamilyPhotoSync.Server/Api/GalleryApi.cs) |
 | Web Admin UI | [`src/FamilyPhotoSync.Server/Pages`](../src/FamilyPhotoSync.Server/Pages) |
 
 ## Conventions used in these docs
 
-- `{TargetNasRoot}` is the UNC root of the archive, e.g. `\\192.168.1.50\FamilyPhotos`.
-- `{Label}` is the device/source folder name (`AndroidDevice.Name` or
-  `StagingMapping.TargetDeviceLabel`).
+- `{TargetNasRoot}` is the root of the archive, e.g. `\\192.168.1.50\FamilyPhotos` (or the local mount).
+- `{TargetSubfolder}` is the per-device/per-mapping folder under `{YYYY}/{MM}` — `AndroidDevice.TargetSubfolder`
+  or `StagingMapping.TargetDeviceLabel`. It may be empty (month root) or nested (`Family/Luca`).
 - Times: "capture time" values are wall-clock and used verbatim for folder names; operational
   timestamps (`SyncedAtUtc`, `TimestampUtc`, `*Utc`) are UTC.
 - Configuration keys are written as `Section:Key`, which is also the environment-variable form with

@@ -26,6 +26,11 @@ The default environment for a published service is `Production`; `dotnet run` in
     "PublicBaseUrl": ""                 // empty => derived from the request (QR codes)
   },
 
+  "AdminAuth": {
+    "Username": "admin",
+    "Password": "CHANGE_ME_ADMIN"       // clear text by design; change it before exposing the UI
+  },
+
   "NasSmbPolicy": {
     "Host": "192.168.1.50",
     "ShareName": "FamilyPhotos",
@@ -33,6 +38,7 @@ The default environment for a published service is `Production`; `dotnet run` in
     "Username": "photosync_svc",
     "Password": "CHANGE_ME",            // bootstrap only, encrypted on first boot
     "EncryptedPassword": "",            // alternative: pre-encrypted value
+    "LocalMountPath": "",               // e.g. /mnt/nas on Linux, overrides the UNC root
     "ReconnectOnFailure": true,
     "HealthCheckIntervalMinutes": 15
   },
@@ -68,13 +74,14 @@ The default environment for a published service is `Production`; `dotnet run` in
 
   "AndroidClientPolicy": {
     "RetentionDays": 14,
-    "PreferredSyncHour": 2,
+    "PreferredSyncHour": 2,             // default hour for new device schedules
     "MaxUploadBytes": 8589934592,
     "RequireSha256Header": true
   },
 
   "AssetStorage": {
     "StagingFolderName": ".staging",
+    "DateFolderLayout": "Month",        // Month => {yyyy}/{MM}; Day => {yyyy}/{MM}/{dd}
     "ShortHashLength": 6,
     "AllowNonUncTargets": false
   }
@@ -94,6 +101,25 @@ The default environment for a published service is `Production`; `dotnet run` in
 
 Both directories are created on startup; changing them requires a restart.
 
+## `AdminAuth`
+
+Single application password for the whole Web Admin UI (the public gallery excludes itself).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Username` | string | `admin` | Login name for `/Login` |
+| `Password` | string | `CHANGE_ME_ADMIN` | **Clear text in `appsettings.json` by design.** Compared in constant time |
+
+- The password is a *single* credential: there are no user accounts, no roles and no server-side
+  sessions beyond the auth cookie (8 hours, sliding, `HttpOnly`, `SameSite=Lax`).
+- Ships with `CHANGE_ME_ADMIN`; while that value is in use the UI shows a red banner and the server
+  logs a startup warning. **Change it before the service is reachable from other devices.**
+- An empty `Username` or `Password` disables the gate entirely (used by the test suite). Do not
+  publish like that.
+- Changing the value in the file takes effect for new logins after a restart; existing cookies stay
+  valid until they expire (delete `data/` cookies or the device's site data to force re-login).
+- There is no password reset flow: edit the file and restart.
+
 ## `NasSmbPolicy`
 
 | Key | Type | Default | Meaning |
@@ -104,11 +130,13 @@ Both directories are created on startup; changing them requires a restart.
 | `Username` | string | — | Dedicated service account |
 | `Password` | string | — | Plain bootstrap password; encrypted into `AppSettings` on first boot. Remove it afterwards |
 | `EncryptedPassword` | string? | `null` | Alternative bootstrap: a value already encrypted by the same Data Protection key ring |
+| `LocalMountPath` | string? | `null` | Fully qualified local path used **instead of** `\\{Host}\{ShareName}` — e.g. `/mnt/nas` on Linux where a `cifs` mount already provides the share. Requires `AssetStorage:AllowNonUncTargets = true`. Editable in **Settings → NAS**, validated to be an absolute path |
 | `ReconnectOnFailure` | bool | `true` | Tear down stale sessions and re-authenticate |
 | `HealthCheckIntervalMinutes` | int | `15` | Default probe interval; the UI value overrides it |
 
-The effective share root is `\\{Host}\{ShareName}`. Any additional target root configured on a
-mapping must be inside that share ([storage-pipeline.md](./storage-pipeline.md#path-rules)).
+The effective share root is `LocalMountPath` when set, otherwise `\\{Host}\{ShareName}`. Any additional
+target root configured on a mapping must be inside that share
+([storage-pipeline.md](./storage-pipeline.md#path-rules)).
 
 ## `StagingIngest`
 
@@ -127,7 +155,7 @@ mapping must be inside that share ([storage-pipeline.md](./storage-pipeline.md#p
 | `Name` | Unique mapping name shown in the UI |
 | `SourceLocalPath` | Fully qualified local folder on the PC |
 | `TargetNasRoot` | UNC root of the archive |
-| `TargetDeviceLabel` | Value used as `{Label}` in the destination path |
+| `TargetDeviceLabel` | Folder used as `{TargetSubfolder}` in the destination path |
 | `IncludeSubdirectories` | Recurse into subfolders |
 | `PostIngestAction` | `KeepSource` or `DeleteSource` |
 | `IsEnabled` | Process this mapping |
@@ -164,20 +192,25 @@ body also lists per-source totals, mapping errors, the last 10 errors and the NA
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `RetentionDays` | int | `14` | Days a phone keeps a verified file. `0` disables local deletion |
-| `PreferredSyncHour` | int | `2` | Local hour on the phone for the daily run (WorkManager initial delay) |
+| `RetentionDays` | int | `14` | Default number of days a phone keeps a verified file. `0` disables local deletion |
+| `PreferredSyncHour` | int | `2` | Hour pre-filled when a **new** device is enrolled; the real schedule is per device (Devices → Edit) |
 | `MaxUploadBytes` | long | `8589934592` (8 GB) | Kestrel request-body limit **and** the value reported to clients |
 | `RequireSha256Header` | bool | `true` | Reject uploads without `X-Sha256` |
 
-Per-device `RetentionDaysOverride` (Devices page) wins over `RetentionDays`.
+Per-device `RetentionDaysOverride` (Devices page) wins over `RetentionDays`. The per-device schedule
+(`ScheduleEnabled`, `ScheduleFrequency`, `ScheduleHour`, `ScheduleMinute`, `ScheduleDayOfWeek`) lives in
+SQLite, not here, because it is set device by device in the UI:
+`Daily` at `HH:mm`, or `Weekly` on `DayOfWeek` at `HH:mm` (`0` = Sunday … `6` = Saturday). Clients are
+notified through `GET /api/sync/policy` — see [server-api.md](./server-api.md#get-apisyncpolicy).
 
 ## `AssetStorage`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `StagingFolderName` | string | `.staging` | Temp folder under each target root; abandoned `*.tmp` files older than 6 h are swept |
+| `DateFolderLayout` | `Month` \| `Day` | `Month` | `Month` groups files per month (`{yyyy}/{MM}/{subfolder}`); `Day` restores the older `{yyyy}/{MM}/{dd}` layout. Only affects new files — nothing is moved |
 | `ShortHashLength` | int | `6` | Length of the hash suffix used for name collisions |
-| `AllowNonUncTargets` | bool | `false` | **Development only.** Allows fully-qualified local paths as target roots. `appsettings.Development.json` sets `true` |
+| `AllowNonUncTargets` | bool | `false` | **Development only.** Allows fully-qualified local paths as target roots (also required when `NasSmbPolicy:LocalMountPath` is used). `appsettings.Development.json` sets `true` |
 
 ## `Kestrel`
 
@@ -204,6 +237,7 @@ override `appsettings.json`; deleting the row falls back to the file again.
 | `NasSmb.Domain` | Domain / workgroup |
 | `NasSmb.Username` | Username |
 | `NasSmb.PasswordProtected` | New password (encrypted) |
+| `NasSmb.LocalMountPath` | Local mount path used instead of the UNC root |
 | `NasSmb.ReconnectOnFailure` | Reconnect automatically |
 | `NasSmb.HealthCheckIntervalMinutes` | Health check interval |
 | `Smtp.Host`, `Smtp.Port`, `Smtp.UseStartTls`, `Smtp.UseSslOnConnect`, `Smtp.Username`, `Smtp.FromAddress`, `Smtp.FromDisplayName`, `Smtp.ToAddresses` | SMTP form |
@@ -221,6 +255,7 @@ saving SMTP never rewrites the NAS block (and vice versa).
 | Change | Effect |
 | --- | --- |
 | `Kestrel:*` | restart |
+| `AdminAuth:*` | restart (existing auth cookies keep working until they expire) |
 | `Server:DatabaseDirectory`, `Server:DataProtectionKeyDirectory`, `Server:DataProtectionKeyScope` | restart (applied at startup) |
 | `Server:PublicBaseUrl` | immediately when saved in the UI; file edits are picked up on the next request (the UI value still wins) |
 | `StagingIngest:PollingIntervalSeconds` / `FileSettleDelaySeconds` / `MaxFilesPerPass` / `AllowedExtensions` | next pass (file watcher reloads `appsettings.json`) |
@@ -234,6 +269,7 @@ saving SMTP never rewrites the NAS block (and vice versa).
 $env:NasSmbPolicy__Host = '192.168.1.50'
 $env:NasSmbPolicy__ShareName = 'FamilyPhotos'
 $env:Server__DatabaseDirectory = 'E:\FamilyPhotoSync\db'
+$env:AdminAuth__Password = 'a-long-family-password'
 $env:Digest__Enabled = 'true'
 $env:Kestrel__Endpoints__Http__Url = 'http://0.0.0.0:5080'
 ```

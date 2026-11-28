@@ -69,6 +69,14 @@ public sealed class AssetStorageService : IAssetStorageService
             return new IngestResult(IngestStatus.InvalidRequest, "The file name is missing or invalid.");
         }
 
+        var subfolder = ArchivePathBuilder.NormalizeSubfolder(request.TargetSubfolder ?? label);
+        if (subfolder is null)
+        {
+            return new IngestResult(
+                IngestStatus.InvalidRequest,
+                "The target subfolder is invalid (absolute path, traversal or too deep).");
+        }
+
         var root = request.TargetNasRoot.TrimEnd('\\');
         string? tempPath = null;
 
@@ -124,17 +132,17 @@ public sealed class AssetStorageService : IAssetStorageService
 
             var captureDate = _dateResolver.Resolve(tempPath, request.CapturedDateFallback);
 
-            var dayDirectory = Path.Combine(
-                root,
-                captureDate.LocalDate.ToString("yyyy"),
-                captureDate.LocalDate.ToString("MM"),
-                captureDate.LocalDate.ToString("dd"),
-                label);
+            var relativeDirectory = ArchivePathBuilder.BuildRelativeDirectory(
+                captureDate.LocalDate, options.DateFolderLayout, subfolder);
 
-            Directory.CreateDirectory(dayDirectory);
+            var targetDirectory = Path.Combine(
+                root,
+                relativeDirectory.Replace('/', Path.DirectorySeparatorChar));
+
+            Directory.CreateDirectory(targetDirectory);
 
             var (destinationPath, storedName, renamed) = await ResolveDestinationAsync(
-                dayDirectory, fileName, sha256, options.ShortHashLength, cancellationToken).ConfigureAwait(false);
+                targetDirectory, fileName, sha256, options.ShortHashLength, cancellationToken).ConfigureAwait(false);
 
             if (destinationPath is null)
             {
@@ -143,7 +151,7 @@ public sealed class AssetStorageService : IAssetStorageService
                 SafeDelete(tempPath);
                 tempPath = null;
 
-                var existingPath = Path.Combine(dayDirectory, storedName);
+                var existingPath = Path.Combine(targetDirectory, storedName);
                 var relativeExisting = NasPath.ToRelativeSlashPath(Path.GetRelativePath(root, existingPath));
                 var recovered = CreateAsset(request, label, fileName, storedName, relativeExisting, existingPath, sha256, sizeBytes, captureDate);
 

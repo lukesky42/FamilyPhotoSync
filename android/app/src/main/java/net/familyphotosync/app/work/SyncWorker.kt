@@ -18,6 +18,9 @@ import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.familyphotosync.app.R
+import net.familyphotosync.app.data.SyncLogEntry
+import net.familyphotosync.app.data.SyncLogKind
+import net.familyphotosync.app.data.SyncLogStore
 import net.familyphotosync.app.data.SyncPreferences
 import net.familyphotosync.app.media.MediaPermissions
 import net.familyphotosync.app.sync.SyncEngine
@@ -64,11 +67,13 @@ object SyncRunner {
 
         if (prefs.config == null) {
             prefs.lastError = "This phone is not enrolled yet. Scan the QR code from the server."
+            logRunError(context, prefs.lastError!!)
             return androidx.work.ListenableWorker.Result.success()
         }
 
         if (!MediaPermissions.hasAccess(context)) {
             prefs.lastError = "Photo and video access is required before a backup can run."
+            logRunError(context, prefs.lastError!!)
             SyncNotifications.postCleanupReminder(context, 0, missingPermission = true)
             return androidx.work.ListenableWorker.Result.success()
         }
@@ -89,6 +94,16 @@ object SyncRunner {
         }
 
         return androidx.work.ListenableWorker.Result.success()
+    }
+
+    private fun logRunError(context: Context, message: String) {
+        SyncLogStore(context).add(
+            SyncLogEntry(
+                atMs = System.currentTimeMillis(),
+                kind = SyncLogKind.RunError,
+                message = message,
+            ),
+        )
     }
 }
 

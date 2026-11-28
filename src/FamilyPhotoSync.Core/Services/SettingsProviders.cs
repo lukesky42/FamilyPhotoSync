@@ -11,6 +11,7 @@ public static class SettingKeys
     public const string NasHost = "NasSmb.Host";
     public const string NasShareName = "NasSmb.ShareName";
     public const string NasDomain = "NasSmb.Domain";
+    public const string NasLocalMountPath = "NasSmb.LocalMountPath";
     public const string NasUsername = "NasSmb.Username";
     public const string NasPasswordProtected = "NasSmb.PasswordProtected";
     public const string NasReconnectOnFailure = "NasSmb.ReconnectOnFailure";
@@ -40,7 +41,8 @@ public sealed record NasSettingsView(
     bool ReconnectOnFailure,
     int HealthCheckIntervalMinutes,
     string ShareRoot,
-    string? ValidationError);
+    string? ValidationError,
+    string? LocalMountPath = null);
 
 public sealed record NasSettingsUpdate(
     string Host,
@@ -50,7 +52,8 @@ public sealed record NasSettingsUpdate(
     string? NewPassword,
     bool ClearPassword,
     bool ReconnectOnFailure,
-    int HealthCheckIntervalMinutes);
+    int HealthCheckIntervalMinutes,
+    string? LocalMountPath = null);
 
 public interface INasSettingsProvider
 {
@@ -109,7 +112,8 @@ public sealed class NasSettingsProvider(
         var values = await store.GetManyAsync(
             [
                 SettingKeys.NasHost, SettingKeys.NasShareName, SettingKeys.NasDomain, SettingKeys.NasUsername,
-                SettingKeys.NasPasswordProtected, SettingKeys.NasReconnectOnFailure, SettingKeys.NasHealthCheckInterval
+                SettingKeys.NasPasswordProtected, SettingKeys.NasReconnectOnFailure, SettingKeys.NasHealthCheckInterval,
+                SettingKeys.NasLocalMountPath
             ],
             cancellationToken).ConfigureAwait(false);
 
@@ -121,13 +125,16 @@ public sealed class NasSettingsProvider(
             password = string.Empty;
         }
 
+        var localMount = values[SettingKeys.NasLocalMountPath] ?? defaults.LocalMountPath;
+
         return new SmbConnectionSettings(
             values[SettingKeys.NasHost] ?? defaults.Host,
             values[SettingKeys.NasShareName] ?? defaults.ShareName,
             values[SettingKeys.NasDomain] ?? defaults.Domain,
             values[SettingKeys.NasUsername] ?? defaults.Username,
             password,
-            ParseBool(values[SettingKeys.NasReconnectOnFailure], defaults.ReconnectOnFailure));
+            ParseBool(values[SettingKeys.NasReconnectOnFailure], defaults.ReconnectOnFailure),
+            string.IsNullOrWhiteSpace(localMount) ? null : localMount.Trim());
     }
 
     public async Task<NasSettingsView> GetViewAsync(CancellationToken cancellationToken = default)
@@ -135,6 +142,14 @@ public sealed class NasSettingsProvider(
         var connection = await GetConnectionSettingsAsync(cancellationToken).ConfigureAwait(false);
         var intervalRaw = await store.GetAsync(SettingKeys.NasHealthCheckInterval, cancellationToken).ConfigureAwait(false);
         var interval = ParseInt(intervalRaw, options.CurrentValue.HealthCheckIntervalMinutes);
+
+        var validationError = !connection.IsConfigured
+            ? "The NAS share is not configured."
+            : string.IsNullOrWhiteSpace(connection.LocalMountPath)
+                ? Storage.NasPath.GetValidationError(connection.ShareRoot)
+                : Path.IsPathFullyQualified(connection.LocalMountPath)
+                    ? null
+                    : "The local mount path must be an absolute path.";
 
         return new NasSettingsView(
             connection.Host,
@@ -145,7 +160,8 @@ public sealed class NasSettingsProvider(
             connection.ReconnectOnFailure,
             interval,
             connection.IsConfigured ? connection.ShareRoot : string.Empty,
-            connection.IsConfigured ? Storage.NasPath.GetValidationError(connection.ShareRoot) : "The NAS share is not configured.");
+            validationError,
+            connection.LocalMountPath);
     }
 
     public async Task SaveAsync(NasSettingsUpdate update, CancellationToken cancellationToken = default)
@@ -157,7 +173,8 @@ public sealed class NasSettingsProvider(
             [SettingKeys.NasDomain] = string.IsNullOrWhiteSpace(update.Domain) ? null : update.Domain.Trim(),
             [SettingKeys.NasUsername] = update.Username.Trim(),
             [SettingKeys.NasReconnectOnFailure] = update.ReconnectOnFailure ? "true" : "false",
-            [SettingKeys.NasHealthCheckInterval] = Math.Clamp(update.HealthCheckIntervalMinutes, 1, 1440).ToString()
+            [SettingKeys.NasHealthCheckInterval] = Math.Clamp(update.HealthCheckIntervalMinutes, 1, 1440).ToString(),
+            [SettingKeys.NasLocalMountPath] = string.IsNullOrWhiteSpace(update.LocalMountPath) ? null : update.LocalMountPath.Trim()
         };
 
         if (update.ClearPassword)

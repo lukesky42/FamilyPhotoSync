@@ -2,28 +2,44 @@
 
 What happens to a file byte-for-byte, from the phone or a desktop folder to its final name on the
 NAS. Implemented in [`AssetStorageService`](../src/FamilyPhotoSync.Core/Storage/AssetStorageService.cs),
+[`ArchivePathBuilder`](../src/FamilyPhotoSync.Core/Storage/ArchivePathBuilder.cs),
 [`MediaDateResolver`](../src/FamilyPhotoSync.Core/Storage/MediaDateResolver.cs) and
 [`NasPath`](../src/FamilyPhotoSync.Core/Storage/NasPath.cs).
 
 ## Destination layout
 
 ```
-{TargetNasRoot}\{yyyy}\{MM}\{dd}\{Label}\{OriginalFileName}
+{TargetNasRoot}\{yyyy}\{MM}\{TargetSubfolder}\{OriginalFileName}          (AssetStorage:DateFolderLayout = Month, default)
+{TargetNasRoot}\{yyyy}\{MM}\{dd}\{TargetSubfolder}\{OriginalFileName}     (AssetStorage:DateFolderLayout = Day)
 ```
 
 ```
-\\192.168.1.50\FamilyPhotos\2026\11\28\LucaPhone\20261128_143210.jpg
-\\192.168.1.50\FamilyPhotos\2026\11\28\iPhone13Pro\IMG_4821.HEIC
+\\192.168.1.50\FamilyPhotos\2026\11\LucaPhone\20261128_143210.jpg
+\\192.168.1.50\FamilyPhotos\2026\11\Family\Luca\IMG_4821.HEIC
+\\192.168.1.50\FamilyPhotos\2026\11\IMG_4821.HEIC            (device with an empty target folder)
 ```
 
 | Part | Source |
 | --- | --- |
-| `{TargetNasRoot}` | `NasSmbPolicy` share root for Android uploads; `StagingMapping.TargetNasRoot` for desktop folders |
-| `{yyyy}/{MM}/{dd}` | capture date (see below), **wall clock**, zero padded |
-| `{Label}` | `AndroidDevice.Name` for uploads, `StagingMapping.TargetDeviceLabel` for staging |
+| `{TargetNasRoot}` | `NasSmbPolicy` share root (or `NasSmb.LocalMountPath`) for Android uploads; `StagingMapping.TargetNasRoot` for desktop folders |
+| `{yyyy}/{MM}` | capture date (see below), **wall clock**, zero padded — one folder per month |
+| `{dd}` | only with `AssetStorage:DateFolderLayout = Day` |
+| `{TargetSubfolder}` | `AndroidDevice.TargetSubfolder` for uploads, `StagingMapping.TargetDeviceLabel` for staging. Empty = files sit directly in the month folder; nesting such as `Family/Luca` is allowed |
 | `{OriginalFileName}` | client file name (upload) or source file name (staging), sanitised |
 
 The name is preserved. Only a collision changes it.
+
+### Layout options
+
+| Setting / field | Default | Effect |
+| --- | --- | --- |
+| `AssetStorage:DateFolderLayout` | `Month` | `Month` → `{yyyy}/{MM}`; `Day` → the previous `{yyyy}/{MM}/{dd}` layout. Existing folders are never reorganised — changing it only affects new files |
+| `AndroidDevice.TargetSubfolder` (UI: **Devices → Edit → Target folder**) | device name at creation | Relative folder under `{yyyy}/{MM}`. Blank/`/` = month root, `Family/Luca` = nested, up to 8 levels and 200 characters. Invalid characters are normalised, and values containing `..`, `:` or an empty segment are rejected in the UI |
+| `StagingMapping.TargetDeviceLabel` | — | Folders shared by the desktop pipeline; they use the same layout switch and always sit directly under the month |
+
+A device that keeps the default `LucaPhone` target therefore stores
+`…\2026\11\LucaPhone\<file>`, while a device whose target is cleared stores `…\2026\11\<file>`.
+Two devices pointing at the same folder simply share it; duplicate detection is still per label.
 
 ## Step-by-step commit
 
@@ -44,7 +60,8 @@ The name is preserved. Only a collision changes it.
    delete the `.tmp`, log a warning, return `HashMismatch` (`422`).
 7. **Catalog duplication** — if `SyncedAssets` already contains `(SourceLabel, Sha256Hash)`, delete the
    `.tmp` and return `Duplicate` with the existing relative path.
-8. **Resolve the capture date** (see next section) and create `{root}\{yyyy}\{MM}\{dd}\{Label}\`.
+8. **Resolve the capture date** (see next section) and create
+   `{root}\{yyyy}\{MM}[\{dd}][\{subfolder}]`.
 9. **Resolve the destination name**:
    - path free → use `{OriginalFileName}`;
    - path exists and its **content hash equals** the uploaded hash → the exact file is already there:
@@ -73,7 +90,7 @@ The `.tmp` file is deleted in every failure path (`finally`).
 
 ## Capture date resolution
 
-Used only for the `{yyyy}/{MM}/{dd}` folders. Order:
+Used only for the date folders (`{yyyy}/{MM}` or `{yyyy}/{MM}/{dd}`). Order:
 
 | Priority | Source | `CaptureDateSource` |
 | --- | --- | --- |
@@ -87,7 +104,7 @@ Used only for the `{yyyy}/{MM}/{dd}` folders. Order:
 
 A candidate is only used when plausible: year ≥ 1990 and not more than one day in the future.
 Values are treated as **wall clock** (no time-zone conversion) so a photo taken at 23:50 lands in the
-day it was taken, regardless of the NAS or server time zone.
+month it was taken, regardless of the NAS or server time zone.
 
 The phone sends `X-Captured-Utc` as `yyyy-MM-dd'T'HH:mm:ss` in its own local time; the server parses
 it as a wall-clock value and keeps the digits.
@@ -128,9 +145,11 @@ client is trusted for its own media.
 | Same bytes uploaded under a new name (`copy.jpg`) | `Duplicate` (catalog is keyed by label + hash) |
 | Same bytes from a *different* label | stored (labels are independent archives) |
 | Catalog wiped, same NAS, phones re-run | each file is `Duplicate`, no new bytes on the NAS, and the catalog rows are recreated |
-| File with no EXIF and no client date, created 2026‑03‑05 | `2026/03/05/{Label}/…`, `FileCreated` |
-| Photo taken 2026‑11‑28 23:50, uploaded 2026‑11‑29 | `2026/11/28/…` |
-| `..\..\evil.jpg` in `X-File-Name` | sanitised to `evil.jpg` inside the label folder |
+| File with no EXIF and no client date, created 2026‑03‑05 | `2026/03/LucaPhone/…`, `FileCreated` |
+| Photo taken 2026‑11‑28 23:50, uploaded 2026‑11‑29 | `2026/11/…` (month layout) or `2026/11/28/…` (`Day` layout) |
+| Device target folder cleared to `/` | files land in `2026/11/<file>` next to the device folders |
+| Device target folder `Family/Luca` | `2026/11/Family/Luca/<file>` |
+| `..\..\evil.jpg` in `X-File-Name` | sanitised to `evil.jpg` inside the device folder |
 | Upload interrupted at 60 % | `.tmp` removed by the request; if the process died, swept after 6 h |
 
 ## Staging-specific behaviour

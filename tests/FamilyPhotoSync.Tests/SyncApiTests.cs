@@ -27,11 +27,32 @@ public sealed class FakeSmbSessionManager : ISmbSessionManager
         Task.CompletedTask;
 }
 
-public sealed class FamilyPhotoSyncAppFactory : WebApplicationFactory<Program>
+public class FamilyPhotoSyncAppFactory : WebApplicationFactory<Program>
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"fps-app-{Guid.NewGuid():N}");
+    private readonly bool _requireAdminAuth;
+    private readonly string? _archiveRoot;
+
+    public FamilyPhotoSyncAppFactory()
+        : this(requireAdminAuth: false, useLocalArchive: false)
+    {
+    }
+
+    protected FamilyPhotoSyncAppFactory(bool requireAdminAuth, bool useLocalArchive)
+    {
+        _requireAdminAuth = requireAdminAuth;
+        _archiveRoot = useLocalArchive ? Path.Combine(_root, "archive") : null;
+
+        if (_archiveRoot is not null)
+        {
+            Directory.CreateDirectory(_archiveRoot);
+            Smb.Connected = true;
+        }
+    }
 
     public FakeSmbSessionManager Smb { get; } = new();
+
+    public string? ArchiveRoot => _archiveRoot;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -40,7 +61,7 @@ public sealed class FamilyPhotoSyncAppFactory : WebApplicationFactory<Program>
         builder.UseEnvironment("Testing");
         builder.ConfigureAppConfiguration((_, configuration) =>
         {
-            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            var settings = new Dictionary<string, string?>
             {
                 ["Server:DatabaseDirectory"] = Path.Combine(_root, "db"),
                 ["Server:DataProtectionKeyDirectory"] = Path.Combine(_root, "keys"),
@@ -51,8 +72,17 @@ public sealed class FamilyPhotoSyncAppFactory : WebApplicationFactory<Program>
                 ["NasSmbPolicy:Password"] = "test-password",
                 ["StagingIngest:Mappings:0:IsEnabled"] = "false",
                 ["StagingIngest:Mappings:1:IsEnabled"] = "false",
-                ["Digest:Enabled"] = "false"
-            });
+                ["Digest:Enabled"] = "false",
+                ["AdminAuth:Username"] = _requireAdminAuth ? "admin" : string.Empty,
+                ["AdminAuth:Password"] = _requireAdminAuth ? "test-password" : string.Empty
+            };
+
+            if (_archiveRoot is not null)
+            {
+                settings["NasSmbPolicy:LocalMountPath"] = _archiveRoot;
+            }
+
+            configuration.AddInMemoryCollection(settings);
         });
 
         builder.ConfigureServices(services =>
@@ -194,6 +224,45 @@ public sealed class SyncApiTests : IClassFixture<FamilyPhotoSyncAppFactory>
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
         Assert.Contains("nasUnavailable", body);
+    }
+
+    [Fact]
+    public async Task Policy_exposes_the_per_device_schedule_and_target()
+    {
+        var devices = _factory.GetService<IAndroidDeviceService>();
+        var enrollment = await devices.CreateAsync(new DeviceUpsert(
+            Name: "ScheduledPhone",
+            PlatformLabel: "Pixel",
+            TargetSubfolder: "Family/Scheduled",
+            RetentionDaysOverride: 21,
+            IsEnabled: true,
+            ScheduleEnabled: true,
+            ScheduleFrequency: FamilyPhotoSync.Core.Data.ScheduleFrequency.Weekly,
+            ScheduleHour: 3,
+            ScheduleMinute: 30,
+            ScheduleDayOfWeek: 5));
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/sync/policy");
+        request.Headers.Add(DeviceTokenHeader, enrollment.Token);
+        var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var document = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+
+        Assert.Equal("ScheduledPhone", root.GetProperty("deviceName").GetString());
+        Assert.Equal(21, root.GetProperty("retentionDays").GetInt32());
+
+        var schedule = root.GetProperty("schedule");
+        Assert.True(schedule.GetProperty("enabled").GetBoolean());
+        Assert.Equal("Weekly", schedule.GetProperty("frequency").GetString());
+        Assert.Equal(3, schedule.GetProperty("hour").GetInt32());
+        Assert.Equal(30, schedule.GetProperty("minute").GetInt32());
+        Assert.Equal(5, schedule.GetProperty("dayOfWeek").GetInt32());
+
+        var stored = await devices.GetAsync(enrollment.DeviceId);
+        Assert.Equal("Family/Scheduled", stored!.TargetSubfolder);
     }
 
     [Fact]

@@ -16,10 +16,10 @@ Migrations: [`Data/Migrations`](../src/FamilyPhotoSync.Core/Data/Migrations)
 | --- | --- | --- |
 | `Id` | INTEGER | PK, auto-increment |
 | `Sha256Hash` | TEXT(64) | Lower-case hex of the stored bytes |
-| `SourceLabel` | TEXT(128) | Device name or mapping label = `{Label}` folder |
+| `SourceLabel` | TEXT(128) | Device name or mapping label — the duplicate-detection scope |
 | `OriginalFileName` | TEXT(255) | Name as supplied |
 | `StoredFileName` | TEXT(255) | Name on disk (differs on collision) |
-| `RelativePath` | TEXT(600) | `2026/11/28/LucaPhone/IMG_0001.jpg` (forward slashes) |
+| `RelativePath` | TEXT(600) | `2026/11/LucaPhone/IMG_0001.jpg` (forward slashes; month layout) |
 | `FullPath` | TEXT(1024) | Full UNC path |
 | `SizeBytes` | INTEGER | |
 | `MediaKind` | INTEGER | `0` Photo, `1` Video |
@@ -37,14 +37,23 @@ Indexes: unique `(SourceLabel, Sha256Hash)`, unique `FullPath`, `CapturedAtLocal
 | Column | Type | Notes |
 | --- | --- | --- |
 | `Id` | INTEGER | PK |
-| `Name` | TEXT(128) | Unique; becomes `{Label}` |
+| `Name` | TEXT(128) | Unique; device identity |
 | `PlatformLabel` | TEXT(128) | Free text (e.g. "Samsung Galaxy S23") |
 | `ProtectedToken` | TEXT | Data Protection ciphertext of the 64-hex token |
 | `IsEnabled` | INTEGER | Disabled devices get `401` |
 | `RetentionDaysOverride` | INTEGER? | Wins over `AndroidClientPolicy:RetentionDays` |
+| `TargetSubfolder` | TEXT(200) | Folder under `{yyyy}/{MM}`; `NULL`/empty = month root. Validated by `ArchivePathBuilder.NormalizeSubfolder` |
+| `ScheduleEnabled` | INTEGER | Server side of the automatic-backup switch (default `0` = manual only) |
+| `ScheduleFrequency` | TEXT(16) | `Daily` / `Weekly` (stored as text, default `Daily`) |
+| `ScheduleHour` | INTEGER | Local hour on the phone, `0`–`23` (default `2`) |
+| `ScheduleMinute` | INTEGER | `0`–`59` (default `0`) |
+| `ScheduleDayOfWeek` | INTEGER | `0` = Sunday … `6` = Saturday, used by `Weekly` (default `0`) |
 | `CreatedUtc`, `LastSeenUtc?`, `LastUploadUtc?` | TEXT | |
 
 Index: unique `Name`.
+
+`TargetSubfolder` is independent from `Name`: renaming a device does not move files, and two devices may
+point at the same folder.
 
 ### `StagingMappings`
 
@@ -54,7 +63,7 @@ Index: unique `Name`.
 | `Name` | TEXT(128) | Unique |
 | `SourceLocalPath` | TEXT(1024) | Local folder on the PC |
 | `TargetNasRoot` | TEXT(1024) | UNC root |
-| `TargetDeviceLabel` | TEXT(128) | `{Label}` |
+| `TargetDeviceLabel` | TEXT(128) | Folder under `{yyyy}/{MM}` (the mapping's target folder) |
 | `IncludeSubdirectories` | INTEGER | |
 | `PostIngestAction` | TEXT(32) | `KeepSource` / `DeleteSource` (stored as text) |
 | `IsEnabled` | INTEGER | |
@@ -124,7 +133,7 @@ dotnet dotnet-ef migrations add <Name> --project src\FamilyPhotoSync.Core --star
 dotnet dotnet-ef migrations list --project src\FamilyPhotoSync.Core --startup-project src\FamilyPhotoSync.Core
 ```
 
-Current migration: `InitialCreate` (see `__EFMigrationsHistory`).
+Current migrations: `InitialCreate`, `DeviceTargetsAndSchedules` (visible in `__EFMigrationsHistory`).
 
 The design-time factory
 ([`FamilyPhotoSyncDbContextFactory`](../src/FamilyPhotoSync.Core/Data/FamilyPhotoSyncDbContextFactory.cs))

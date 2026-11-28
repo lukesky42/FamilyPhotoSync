@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using FamilyPhotoSync.Core.Options;
 using FamilyPhotoSync.Core.Services;
 using FamilyPhotoSync.Core.Storage;
@@ -25,6 +25,10 @@ public sealed class NasSettingsForm
     [Required(ErrorMessage = "The username is required.")]
     [Display(Name = "Username")]
     public string Username { get; set; } = string.Empty;
+
+    [Display(Name = "Local mount path (optional)")]
+    [StringLength(1024)]
+    public string? LocalMountPath { get; set; }
 
     [Display(Name = "New password")]
     public string? NewPassword { get; set; }
@@ -193,7 +197,8 @@ public sealed class SettingsIndexModel(
                 Nas.NewPassword,
                 Nas.ClearPassword,
                 Nas.ReconnectOnFailure,
-                Nas.HealthCheckIntervalMinutes),
+                Nas.HealthCheckIntervalMinutes,
+                Nas.LocalMountPath),
             cancellationToken);
 
         await activityLog.InfoAsync(
@@ -309,6 +314,7 @@ public sealed class SettingsIndexModel(
             ShareName = nasView.ShareName,
             Domain = nasView.Domain,
             Username = nasView.Username,
+            LocalMountPath = nasView.LocalMountPath,
             ReconnectOnFailure = nasView.ReconnectOnFailure,
             HealthCheckIntervalMinutes = nasView.HealthCheckIntervalMinutes
         };

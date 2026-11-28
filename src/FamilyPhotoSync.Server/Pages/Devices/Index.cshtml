@@ -1,4 +1,4 @@
-@page
+﻿@page
 @model DevicesIndexModel
 @{
     ViewData["Title"] = "Devices";
@@ -8,11 +8,12 @@
     <div>
         <h1>Android devices</h1>
         <p class="subtitle">
-            Each phone authenticates with its own token. Verified files older than
-            <strong>@Model.DefaultRetentionDays</strong> day(s) are deleted on the device after the daily run
-            (preferred hour: <strong>@Model.PreferredSyncHour:00</strong>).
+            Each phone authenticates with its own token and has its own target folder and schedule.
+            Verified files older than <strong>@Model.DefaultRetentionDays</strong> day(s) can be removed from the
+            device after a run (per-device override).
         </p>
     </div>
+    <a class="btn btn-primary" asp-page="/Devices/Edit">Enrol device</a>
 </div>
 
 @if (Model.ServerUrlIsLoopback)
@@ -91,9 +92,10 @@ else
                     <tr>
                         <th>Device</th>
                         <th>Status</th>
+                        <th>Target folder</th>
+                        <th>Schedule</th>
                         <th>Retention</th>
                         <th>Last seen</th>
-                        <th>Last upload</th>
                         <th></th>
                     </tr>
                 </thead>
@@ -108,11 +110,30 @@ else
                             <td>
                                 <span class="badge @(device.IsEnabled ? "badge-ok" : "")">@(device.IsEnabled ? "enabled" : "disabled")</span>
                             </td>
+                            <td class="mono">
+                                @(device.TargetSubfolder is null or "" ? "(month root)" : device.TargetSubfolder)
+                            </td>
+                            <td style="white-space: nowrap;">
+                                @if (!device.ScheduleEnabled)
+                                {
+                                    <span class="badge">manual only</span>
+                                }
+                                else if (device.ScheduleFrequency == FamilyPhotoSync.Core.Data.ScheduleFrequency.Weekly)
+                                {
+                                    <span class="badge badge-info">weekly</span>
+                                    <div class="hint">@((DayOfWeek)device.ScheduleDayOfWeek) @device.ScheduleHour.ToString("00"):@device.ScheduleMinute.ToString("00")</div>
+                                }
+                                else
+                                {
+                                    <span class="badge badge-info">daily</span>
+                                    <div class="hint">@device.ScheduleHour.ToString("00"):@device.ScheduleMinute.ToString("00")</div>
+                                }
+                            </td>
                             <td>@(device.RetentionDaysOverride?.ToString() ?? "default")</td>
                             <td style="white-space: nowrap;">@DisplayFormat.FromUtc(device.LastSeenUtc)</td>
-                            <td style="white-space: nowrap;">@DisplayFormat.FromUtc(device.LastUploadUtc)</td>
                             <td>
                                 <div class="actions">
+                                    <a class="btn btn-small" asp-page="/Devices/Edit" asp-route-id="@device.Id">Edit</a>
                                     <a class="btn btn-small" asp-page="/Devices/Index" asp-route-qr="@device.Id">Show QR</a>
                                     <form method="post" asp-page-handler="Rotate" asp-route-id="@device.Id" class="inline"
                                           onsubmit="return confirm('Rotate the token for @device.Name? The phone must be re-onboarded.');">
@@ -135,30 +156,3 @@ else
     }
 </section>
 
-<section class="card" style="max-width: 720px;">
-    <h2>Enrol a device</h2>
-    <form method="post" asp-page-handler="Create">
-        <div class="form-row">
-            <div class="field">
-                <label asp-for="NewDevice.Name"></label>
-                <input asp-for="NewDevice.Name" placeholder="LucaPhone" />
-                <span class="help">Used as the destination folder name for this phone.</span>
-                <span class="validation-error" asp-validation-for="NewDevice.Name"></span>
-            </div>
-            <div class="field">
-                <label asp-for="NewDevice.PlatformLabel"></label>
-                <input asp-for="NewDevice.PlatformLabel" placeholder="Samsung Galaxy S23" />
-                <span class="validation-error" asp-validation-for="NewDevice.PlatformLabel"></span>
-            </div>
-            <div class="field">
-                <label asp-for="NewDevice.RetentionDaysOverride"></label>
-                <input asp-for="NewDevice.RetentionDaysOverride" type="number" min="0" max="3650" placeholder="@Model.DefaultRetentionDays" />
-                <span class="help">Blank uses the server default.</span>
-                <span class="validation-error" asp-validation-for="NewDevice.RetentionDaysOverride"></span>
-            </div>
-        </div>
-        <div class="form-actions">
-            <button type="submit" class="btn btn-primary">Enrol device</button>
-        </div>
-    </form>
-</section>

@@ -1,4 +1,4 @@
-package net.familyphotosync.app.ui
+﻿package net.familyphotosync.app.ui
 
 import android.app.Application
 import androidx.compose.runtime.getValue
@@ -12,6 +12,9 @@ import kotlinx.coroutines.withContext
 import net.familyphotosync.app.data.EnrolmentPolicy
 import net.familyphotosync.app.data.OnboardingPayload
 import net.familyphotosync.app.data.ServerConfig
+import net.familyphotosync.app.data.SyncLogCodec
+import net.familyphotosync.app.data.SyncLogEntry
+import net.familyphotosync.app.data.SyncLogStore
 import net.familyphotosync.app.data.SyncPreferences
 import net.familyphotosync.app.media.MediaDeleter
 import net.familyphotosync.app.media.MediaItem
@@ -19,6 +22,7 @@ import net.familyphotosync.app.media.MediaStoreScanner
 import net.familyphotosync.app.sync.SyncEngine
 import net.familyphotosync.app.sync.SyncOutcome
 import net.familyphotosync.app.sync.SyncProgress
+import net.familyphotosync.app.work.SchedulePlanner
 import net.familyphotosync.app.work.SyncScheduler
 import kotlinx.serialization.json.Json
 
@@ -32,6 +36,7 @@ sealed interface SyncUiState {
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = SyncPreferences(application)
+    private val logStore = SyncLogStore(application)
     private val scanner = MediaStoreScanner(application.contentResolver)
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -59,6 +64,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var notice by mutableStateOf<String?>(null)
         private set
 
+    /** Local upload log: newest first, failures only (see `doc/android-client.md`). */
+    var logEntries by mutableStateOf<List<SyncLogEntry>>(emptyList())
+        private set
+
     fun dismissNotice() {
         notice = null
     }
@@ -69,17 +78,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lastRunAtMs = prefs.lastRunAtMs
         lastError = prefs.lastError
         verifiedCount = prefs.verifiedKeys().size
+        logEntries = logStore.entries()
 
         viewModelScope.launch {
             deletable = withContext(Dispatchers.IO) {
-                val retention = config?.retentionDays ?: 0
-                if (retention <= 0 || !net.familyphotosync.app.media.MediaPermissions.hasAccess(getApplication())) {
+                if (!net.familyphotosync.app.media.MediaPermissions.hasAccess(getApplication())) {
                     emptyList()
                 } else {
-                    SyncEngine(getApplication()).deletableItems(scanner.queryCandidates(), retention)
+                    val known = prefs.verifiedKeys()
+                    scanner.queryCandidates().filter { it.ledgerKey in known }
                 }
             }
         }
+    }
+
+    /** Phone-side switch; the server schedule must also be enabled for automatic runs. */
+    fun setAutomaticSync(enabled: Boolean) {
+        val current = prefs.config
+        if (current == null) {
+            notice = "Scan the onboarding QR code first."
+            return
+        }
+
+        val updated = current.copy(automaticSyncEnabled = enabled)
+        prefs.config = updated
+        SyncScheduler.schedule(getApplication(), updated)
+
+        notice = when {
+            !enabled -> "Automatic backup disabled on this phone. Manual backup still works."
+            !updated.schedule.enabled ->
+                "Automatic backup is on here, but the server schedule for this device is off — enable it in the server's Devices page."
+            else -> "Automatic backup on: ${SchedulePlanner.describe(updated.schedule)} while on Wi-Fi."
+        }
+
+        refresh()
     }
 
     fun enrolFromQr(raw: String) {
@@ -100,7 +132,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 serverUrl = payload.url,
                 token = payload.token,
                 retentionDays = payload.retentionDays ?: 14,
-                preferredSyncHour = 2,
             ),
             "Enrolled as ${payload.name}.",
         )
@@ -115,7 +146,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 serverUrl = serverUrl.trim(),
                 token = token.trim(),
                 retentionDays = retentionDays.coerceAtLeast(0),
-                preferredSyncHour = 2,
             ),
             "Enrolled as $name.",
         )
@@ -133,12 +163,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (resetHistory) {
             prefs.forgetAllVerified()
+            // Failures recorded against the previous server/token would be misleading now.
+            logStore.clear()
         }
 
         prefs.config = normalised
         prefs.lastError = null
 
-        SyncScheduler.schedule(getApplication(), normalised.preferredSyncHour)
+        SyncScheduler.schedule(getApplication(), normalised)
 
         notice = if (resetHistory) {
             "$successMessage Different server or token detected — sync history reset, every file will be verified again."
@@ -153,6 +185,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prefs.clearConfig()
         prefs.forgetAllVerified()
         prefs.lastError = null
+        logStore.clear()
         notice = "This phone was un-enrolled and its sync history was cleared."
         refresh()
     }
@@ -189,11 +222,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         notice = "A background backup pass was queued."
     }
 
-    /** Returns the pending system delete request, or <c>null</c> when nothing has to be confirmed. */
+    /** Manual action: returns the system delete request for every verified copy on this phone. */
     fun deleteVerifiedCopies(): android.app.PendingIntent? {
         val items = deletable
         if (items.isEmpty()) {
-            notice = "No verified item is older than the retention window."
+            notice = "No verified copy is left on this phone."
             return null
         }
 
@@ -206,7 +239,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 null
             }
             MediaDeleter.Result.NothingToDo -> {
-                notice = "No verified item is older than the retention window."
+                notice = "No verified copy is left on this phone."
                 null
             }
         }
@@ -222,5 +255,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         notice = "Local cleanup cancelled."
     }
 
+    fun clearLog() {
+        logStore.clear()
+        logEntries = emptyList()
+        notice = "Upload log cleared."
+    }
+
+    /** Plain-text dump for the *Copy* button, using the phone's date/time format. */
+    fun logText(timestamp: (Long) -> String): String = SyncLogCodec.dump(logEntries, timestamp)
+
     private fun OnboardingPayload.serverUrlBlank() = url.isBlank()
 }
+

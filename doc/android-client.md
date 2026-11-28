@@ -1,8 +1,9 @@
 # Android client
 
-Native Kotlin app in [`android/`](../android) — one instance on each family phone. It schedules
-itself, uploads original-quality media over Wi-Fi, remembers what the server confirmed, and offers to
-free space once the retention window has passed.
+Native Kotlin app in [`android/`](../android) — one instance on each family phone. It uploads
+original-quality media over Wi-Fi, remembers what the server confirmed, and offers to free space.
+Automatic backups are **off by default**: the user enables them on the phone, and the server decides
+the schedule per device.
 
 | | |
 | --- | --- |
@@ -21,16 +22,19 @@ flowchart LR
     A["Dashboard"] -->|"Grant access"| B["Media permission"]
     A -->|"Back up now"| C["SyncEngine (foreground)"]
     A -->|"Queue"| D["WorkManager one-shot"]
-    A -->|"Remove local copies"| E["MediaStore.createDeleteRequest"]
+    A -->|"Delete verified copies"| E["MediaStore.createDeleteRequest"]
+    A -->|"See which files failed"| L["Log tab"]
     F["Onboarding"] -->|"QR scan / manual"| G["ServerConfig saved + scheduled"]
-    H["Settings"] -->|"Queue / Un-enrol"| G
+    H["Settings"] -->|"Automatic backup switch"| G
+    H -->|"Queue / Un-enrol"| G
 ```
 
 | Tab | Contents |
 | --- | --- |
-| **Dashboard** | Server + device name, confirmed-item count, permission banner, **Back up now**, **Queue**, live progress (phase, current file, n/total, uploaded/failed), cleanup card, last-run summary and error |
+| **Dashboard** | Server + device name, confirmed-item count, automatic-backup state, permission banner, **Back up now**, **Queue**, live progress (phase, current file, n/total, uploaded/failed), **Delete verified copies** card (always visible), last-run summary/error with a link to the log when failures exist |
 | **Onboarding** | QR scanner (camera permission on demand), manual entry (URL, device name, token, retention) |
-| **Settings** | Effective policy (device, server, retention, confirmed count, next automatic run), **Queue background pass**, **Un-enrol**, About |
+| **Settings** | Effective policy (device, server, retention, confirmed count), **Automatic backup** switch with the server schedule and the next-run countdown, **Queue background pass**, **Un-enrol**, About |
+| **Log** | Upload failures and passes that stopped early: file name, reason, HTTP status, size, when, how many attempts; **Copy** and **Clear** |
 
 ## Permissions
 
@@ -54,8 +58,8 @@ If media access is missing the worker stops immediately with the message
 
 1. Read `ServerConfig`; not enrolled → stop with `This phone is not enrolled yet…`.
 2. `POST /api/sync/heartbeat` (best effort, updates last-seen on the server).
-3. `GET /api/sync/policy` → retention days; if the server's `preferredSyncHour` differs from the stored
-   one it is persisted and the periodic work is rescheduled.
+3. `GET /api/sync/policy` → retention days and the per-device `schedule`; when either changed they are
+   persisted and the periodic work is re-enqueued.
 4. Query `MediaStore` (images + videos, `IS_PENDING = 0`), oldest capture first.
 5. Skip ledger entries already known as verified.
 6. For each remaining item:
@@ -74,7 +78,8 @@ Progress is reported at most every 8 MB or 2 s during an upload to keep the noti
 
 | Key | Content |
 | --- | --- |
-| `config` | JSON `ServerConfig` (`deviceName`, `serverUrl`, `token`, `retentionDays`, `preferredSyncHour`) |
+| `config` | JSON `ServerConfig` (`deviceName`, `serverUrl`, `token`, `retentionDays`, `automaticSyncEnabled`, `schedule`) |
+| `sync_log` | JSON array of upload-log entries (see [Upload log](#upload-log)), newest first, capped at 200 |
 | `verified_keys` | JSON set of `"<mediaId>:<dateTakenMs>"` confirmed by the server |
 | `verified_at` | JSON map key→epoch millis |
 | `last_summary`, `last_run_at`, `last_error` | Dashboard state |
@@ -96,14 +101,56 @@ that confirmed it ([`EnrolmentPolicy`](../android/app/src/main/java/net/familyph
 After a clear, the next run hashes each file and asks `GET /api/sync/verify`; nothing is re-uploaded
 when the server already has it.
 
+## Upload log
+
+The **Log** tab is the phone-side answer to *"which files did not get backed up, and why?"* — the
+server's Activity page shows the request side, the phone shows the file side.
+
+| Recorded | Detail |
+| --- | --- |
+| One line per failed file | `fileName` · size · `HTTP nnn` · when · reason |
+| One line per run-level failure | A pass that stopped before finishing (no token, no media permission, NAS unreachable, `401`, unhandled exception) is listed as *Backup pass stopped* |
+| Attempts | The same file failing with the same message is **one** line with `×N` and the latest timestamp, so a nightly retry does not flood the list |
+| Cap | The newest **200** entries are kept (oldest dropped) |
+
+Sources of the message text: [`FailureMessages`](../android/app/src/main/java/net/familyphotosync/app/sync/FailureMessages.kt)
+turns transport errors into actionable text (`network security policy`, `TLS error …`), [`ApiException`](../android/app/src/main/java/net/familyphotosync/app/net/SyncApiClient.kt)
+keeps `HTTP <code> <reason>: <server body>` (e.g. `HTTP 503 Service Unavailable: {"status":"nasUnavailable", …}`),
+and unexpected exceptions fall back to their own message.
+
+| Action | Effect |
+| --- | --- |
+| **Copy** | Puts the whole log on the clipboard as plain text (`2026-11-28 21:04  IMG_0001.jpg [4137211 bytes] HTTP 503  …`) — paste it into a bug report |
+| **Clear** | Empties the log (`Upload log cleared.`) |
+| Un-enrol / re-enrol against another server or token | The log is cleared together with the ledger, because the entries describe the previous server |
+| Nothing failed | The tab explains that every attempted file was accepted |
+
+Failed files are never marked verified, so the next pass retries them automatically; the log is purely
+diagnostic and never blocks a backup.
+
 ## Scheduling
+
+Automatic backups need **both** switches: the phone's own `automaticSyncEnabled` (Settings →
+**Automatic backup**, **off by default**) and the server's per-device `ScheduleEnabled`
+(server → Devices → Edit). The time window itself comes from the server.
 
 | Trigger | Request |
 | --- | --- |
-| `Application.onCreate` (enrolled only) and after enrolment | `enqueueUniquePeriodicWork("family-photo-sync-periodic", UPDATE, 24 h)` with initial delay to the next `preferredSyncHour`, constraints `UNMETERED` + `batteryNotLow` |
+| `Application.onCreate` (enrolled only), after enrolment, after toggling the switch or after a policy change | `enqueueUniquePeriodicWork("family-photo-sync-periodic", UPDATE, interval)` with `interval` = 24 h (`Daily`) or 7 days (`Weekly`) and an initial delay computed by [`SchedulePlanner.nextRunDelayMillis`](../android/app/src/main/java/net/familyphotosync/app/work/SchedulePlanner.kt); constraints `UNMETERED` + `batteryNotLow` |
+| Phone switch off **or** server schedule disabled | `cancelUniqueWork("family-photo-sync-periodic")` — nothing runs automatically |
 | Dashboard **Queue** / Settings **Queue background pass** | `enqueueUniqueWork("family-photo-sync-now", KEEP)` with `NetworkType.CONNECTED` |
 | Dashboard **Back up now** | Runs in the UI's `ViewModel` with live progress (uses any network, stops if the app is destroyed — use **Queue** for unattended runs) |
-| Server reports a new `preferredSyncHour` | periodic work re-enqueued with `UPDATE` |
+| Dashboard **Delete verified copies** | Not scheduled at all: deletes every verified copy through one `MediaStore` confirmation |
+
+`SchedulePlanner` is pure Kotlin (no Android types) so the arithmetic is unit-tested:
+
+| Server value | Meaning on the phone |
+| --- | --- |
+| `frequency = Daily`, `hour = 2`, `minute = 30` | next run today at 02:30, or tomorrow if already past |
+| `frequency = Weekly`, `dayOfWeek = 0` (Sunday), `hour = 3` | next Sunday at 03:00; `0` = Sunday … `6` = Saturday |
+
+WorkManager may delay a run (doze, battery, no Wi-Fi): the window is a *target*, not a guarantee. If the
+server schedule is edited, the phone picks it up on its next policy fetch and re-enqueues.
 
 The worker calls `setForegroundAsync` with a `dataSync` foreground notification; the manifest declares
 `androidx.work.impl.foreground.SystemForegroundService` with `foregroundServiceType="dataSync"`.
@@ -151,13 +198,19 @@ you must then scan a QR anyway.
 
 ## Freeing space
 
-1. The worker collects verified items whose capture date is older than `retentionDays`
-   (`0` disables this) and posts a notification with the count.
-2. **Remove local copies** asks `MediaDeleter`:
-   - Android 11+ → one `MediaStore.createDeleteRequest` dialog for the whole batch, launched through
-     `ActivityResultContracts.StartIntentSenderForResult`; on `RESULT_OK` the ledger keys are dropped.
-   - Android 8–10 → direct `ContentResolver.delete`, failures are ignored.
-3. Files that were never confirmed are never offered.
+Two paths:
+
+- **Automatic reminder.** The worker collects verified items whose capture date is older than
+  `retentionDays` (`0` disables this) and posts a notification with the count.
+- **Manual.** Dashboard → **Delete verified copies** is always available and deletes *every* verified
+  copy on the phone, ignoring the retention window. The card shows how many are left.
+
+Both go through `MediaDeleter`:
+
+- Android 11+ → one `MediaStore.createDeleteRequest` dialog for the whole batch, launched through
+  `ActivityResultContracts.StartIntentSenderForResult`; on `RESULT_OK` the ledger keys are dropped.
+- Android 8–10 → direct `ContentResolver.delete`, failures are ignored.
+- Files that were never confirmed are never offered.
 
 > Silent deletion of other apps' media is not permitted by Android; the single confirmation dialog is
 > the platform limit. Granting "All files access" would not remove it.
@@ -175,7 +228,7 @@ sdk.dir=C\:\\path\\to\\android-sdk
 ```powershell
 cd android
 .\gradlew.bat :app:assembleDebug          # app\build\outputs\apk\debug\app-debug.apk
-.\gradlew.bat :app:testDebugUnitTest      # 9 JVM tests
+.\gradlew.bat :app:testDebugUnitTest      # 33 JVM tests
 .\gradlew.bat :app:lintDebug              # 0 errors required
 adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
@@ -199,7 +252,7 @@ reachable **from the phone** — a `localhost` URL in `Server:PublicBaseUrl` wou
 | Signal | Where |
 | --- | --- |
 | Last run summary/error | Dashboard → *Last run* card |
-| Per-file failures | progress line (`n failed`), details only on the server's Activity page |
+| **Which files failed and why** | **Log** tab (per-file entries with HTTP status, size and attempt count) — or **Copy** and paste them |
 | Work history | `adb shell dumpsys jobscheduler \| findstr familyphotosync` |
 | App logs | `adb logcat --pid=$(adb shell pidof net.familyphotosync.app)` |
 | Reset the app state | Settings → **Un-enrol** (keeps the archive), or clear app data |
@@ -210,7 +263,8 @@ reachable **from the phone** — a `localhost` URL in `Server:PublicBaseUrl` wou
 | --- | --- |
 | VPN/airplane mode breaks uploads | WorkManager waits for unmetered connectivity; use **Back up now** on Wi-Fi |
 | Very large videos may take a while on 2.4 GHz | Uploads stream; keep the phone charging/on Wi-Fi |
-| No background *continuous* upload | Daily batch by design (battery); use **Queue** for extra passes |
+| No background *continuous* upload | Scheduled batch by design (battery); use **Queue** or **Back up now** for extra passes |
+| Automatic backups never start | Needs *both* switches (phone **Automatic backup** + server **Devices → Edit → Automatic backup**), Wi-Fi and non-low battery |
 | Deletion needs a tap | Android platform restriction (see above) |
 | Token is recoverable from the QR | Needed for re-onboarding; rotate it if a phone is lost ([security.md](./security.md)) |
 | Traffic to the LAN server is plain HTTP | `res/xml/network_security_config.xml` permits cleartext (Android 9+ blocks it by default); an `https://` server address works unchanged because system CAs stay trusted. Builds before this fix fail with *CLEARTEXT communication … not permitted by network security policy* |

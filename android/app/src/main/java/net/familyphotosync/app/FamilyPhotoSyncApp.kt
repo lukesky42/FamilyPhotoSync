@@ -12,9 +12,8 @@ class FamilyPhotoSyncApp : Application() {
 
         SyncNotifications.ensureChannels(this)
 
-        val config = SyncPreferences(this).config
-        if (config != null) {
-            SyncScheduler.schedule(this, config.preferredSyncHour)
-        }
+        // Automatic runs stay off until the phone's switch is turned on; this also clears any
+        // schedule left behind by an older build.
+        SyncScheduler.schedule(this, SyncPreferences(this).config)
     }
 }

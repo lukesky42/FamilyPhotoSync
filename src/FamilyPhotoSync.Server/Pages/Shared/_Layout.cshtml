@@ -1,10 +1,14 @@
 @using Microsoft.AspNetCore.Mvc.RazorPages
+@inject Microsoft.Extensions.Options.IOptionsMonitor<FamilyPhotoSync.Core.Options.AdminAuthOptions> AdminAuth
 @{
     string NavClass(string page) =>
         ViewContext.RouteData.Values["page"] is string current &&
         current.StartsWith(page, StringComparison.OrdinalIgnoreCase)
             ? "nav-link active"
             : "nav-link";
+
+    var isSignedIn = User.Identity?.IsAuthenticated == true;
+    var authConfigured = AdminAuth.CurrentValue.IsConfigured;
 }
 <!DOCTYPE html>
 <html lang="en">
@@ -21,16 +25,35 @@
             <span>FamilyPhotoSync</span>
         </div>
         <nav class="nav">
-            <a class="@NavClass("/Index")" asp-page="/Index">Dashboard</a>
-            <a class="@NavClass("/Assets")" asp-page="/Assets/Index">Assets</a>
-            <a class="@NavClass("/Mappings")" asp-page="/Mappings/Index">Mappings</a>
-            <a class="@NavClass("/Devices")" asp-page="/Devices/Index">Devices</a>
-            <a class="@NavClass("/Activity")" asp-page="/Activity/Index">Activity</a>
-            <a class="@NavClass("/Settings")" asp-page="/Settings/Index">Settings</a>
+            @if (isSignedIn || !authConfigured)
+            {
+                <a class="@NavClass("/Index")" asp-page="/Index">Dashboard</a>
+                <a class="@NavClass("/Assets")" asp-page="/Assets/Index">Assets</a>
+                <a class="@NavClass("/Mappings")" asp-page="/Mappings/Index">Mappings</a>
+                <a class="@NavClass("/Devices")" asp-page="/Devices/Index">Devices</a>
+                <a class="@NavClass("/Activity")" asp-page="/Activity/Index">Activity</a>
+                <a class="@NavClass("/Settings")" asp-page="/Settings/Index">Settings</a>
+            }
+            <a class="@NavClass("/Gallery")" asp-page="/Gallery/Index">Gallery</a>
         </nav>
+        @if (authConfigured && isSignedIn)
+        {
+            <form method="post" asp-page="/Login" asp-page-handler="Logout" class="inline" style="margin-left: auto;">
+                <span class="subtitle" style="margin-right: .6rem;">@User.Identity!.Name</span>
+                <button type="submit" class="btn btn-small">Sign out</button>
+            </form>
+        }
     </header>
 
     <main class="container">
+        @if (authConfigured && AdminAuth.CurrentValue.UsesDefaultPassword)
+        {
+            <div class="alert alert-error">
+                Security: the admin password is still the default (<span class="mono">AdminAuth:Password</span>
+                in <span class="mono">appsettings.json</span>).
+            </div>
+        }
+
         @if (TempData["StatusMessage"] is string statusMessage)
         {
             <div class="alert alert-success">@statusMessage</div>

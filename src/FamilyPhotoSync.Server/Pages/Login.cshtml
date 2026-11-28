@@ -1,0 +1,47 @@
+@page
+@model LoginModel
+@{
+    ViewData["Title"] = "Sign in";
+}
+
+<div class="login-wrap">
+    <section class="card" style="max-width: 420px; width: 100%;">
+        <h1 style="margin-bottom: .35rem;">FamilyPhotoSync</h1>
+        <p class="subtitle" style="margin-bottom: 1.1rem;">Sign in to manage backups, devices and settings.</p>
+
+        @if (Model.StatusMessage is not null)
+        {
+            <div class="alert alert-success">@Model.StatusMessage</div>
+        }
+
+        @if (Model.UsesDefaultPassword)
+        {
+            <div class="alert alert-error">
+                The default admin password is still in use. Change <span class="mono">AdminAuth:Password</span>
+                in <span class="mono">appsettings.json</span>.
+            </div>
+        }
+
+        <form method="post" asp-route-returnUrl="@Model.ReturnUrl">
+            <div asp-validation-summary="ModelOnly" class="validation-error"></div>
+
+            <div class="field">
+                <label asp-for="Username">User name</label>
+                <input asp-for="Username" autocomplete="username" autofocus />
+            </div>
+
+            <div class="field">
+                <label asp-for="Password">Password</label>
+                <input asp-for="Password" type="password" autocomplete="current-password" />
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary" style="width: 100%; justify-content: center;">Sign in</button>
+            </div>
+        </form>
+
+        <p class="subtitle" style="margin-top: 1rem;">
+            Photos only? Use the <a asp-page="/Gallery/Index">public gallery</a>.
+        </p>
+    </section>
+</div>

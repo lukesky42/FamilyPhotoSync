@@ -17,12 +17,13 @@ src/FamilyPhotoSync.Core/       domain + IO, no ASP.NET Core dependency except D
   Smb/                          ISmbSessionManager (+ Windows and mounted-share implementations)
   Storage/                      path rules, EXIF dates, atomic writer
 src/FamilyPhotoSync.Server/     ASP.NET Core host
-  Api/                          SyncApi (Android endpoints)
-  Infrastructure/               AppPaths, DisplayFormat
-  Pages/                        Razor Pages (Dashboard, Assets, Mappings, Devices, Activity, Settings)
+  Api/                          SyncApi (Android endpoints), GalleryApi (thumb/download)
+  Infrastructure/               AppPaths, DisplayFormat, AdminAuth*, ArchiveBrowser, ThumbnailService
+  Pages/                        Razor Pages (Dashboard, Assets, Mappings, Devices, Activity, Settings,
+                                Login, Gallery)
   Workers/                      staging, NAS health, digest
   wwwroot/css/site.css          UI styles (no JS framework)
-tests/FamilyPhotoSync.Tests/    xUnit (pipeline, path rules, API + admin pages)
+tests/FamilyPhotoSync.Tests/    xUnit (pipeline, path rules, API + admin pages + gallery/auth)
 android/                        Kotlin app (Gradle project)
   app/src/main/java/net/familyphotosync/app/
     data/  net/  media/  sync/  work/  ui/
@@ -56,8 +57,8 @@ cd android
 Quality gates expected before a change is done:
 
 - `dotnet build` → 0 warnings, 0 errors.
-- `dotnet test` → all green (44 tests today).
-- `:app:assembleDebug` succeeds, `:app:testDebugUnitTest` green, `:app:lintDebug` **0 errors**
+- `dotnet test` → all green (72 tests today).
+- `:app:assembleDebug` succeeds, `:app:testDebugUnitTest` green (33 tests), `:app:lintDebug` **0 errors**
   (dependency-version notices are acceptable).
 
 ### Why the test fixture matters
@@ -69,11 +70,12 @@ registration or a Razor Page that throws will fail the suite:
 
 | Test file | Covers |
 | --- | --- |
-| `AssetStorageServiceTests` | date routing, dedup, collision rename, hash mismatch, traversal, label sanitising, mapped-drive rejection |
+| `AssetStorageServiceTests` | date routing (month + day layout), per-device subfolder, dedup, collision rename, hash mismatch, traversal, label sanitising, mapped-drive rejection |
 | `NasPathTests` | UNC validation, containment, extension/kind classification |
-| `SyncApiTests` | auth, heartbeat, verify, 400/503 paths, `/healthz`, dashboard render |
+| `SyncApiTests` | auth, heartbeat, verify, policy schedule payload, 400/503 paths, `/healthz`, dashboard render |
 | `AdminPagesTests` | settings persistence (encrypted, masked), mapping CRUD validation |
-| android `OnboardingPayloadTest`, `SchedulingTest` | QR payload contract, config round-trip, schedule computation, ledger keys |
+| `GalleryAndAuthTests` | admin redirect + login/logout, gallery month index, month page, thumbnails, download, gallery path traversal |
+| android `OnboardingPayloadTest`, `SchedulingTest`, `SyncLogTest` | QR payload contract, config round-trip, `SchedulePlanner` daily/weekly arithmetic, ledger keys, upload-log capping/merging |
 
 When you add behaviour, add a focused test in the closest existing file; prefer the real pipeline over
 mocks.
@@ -117,6 +119,15 @@ Update [database.md](./database.md) and, if the column affects ordering or looku
 4. Put secrets behind the existing settings providers — never render a decrypted value.
 5. Link it in [`_Layout.cshtml`](../src/FamilyPhotoSync.Server/Pages/Shared/_Layout.cshtml) and add a
    page test where it writes data.
+
+Authorization is a **fallback policy** (`AdminAuthRequirement`), so a new page is protected automatically
+— no `[Authorize]` attribute needed. To make a page public, add
+`options.Conventions.AllowAnonymousToPage(...)` in `Program.cs` and explain it in
+[security.md](./security.md).
+
+> Two forms on one page: do **not** use `[BindProperty]` for both. `ModelState` is page-wide, so posting
+> form A fails validation on the empty fields of form B and the page silently reloads. Bind each form
+> with `TryUpdateModelAsync(model, nameof(Model))` inside its own handler (see `Pages/Settings`).
 
 ### Change storage behaviour
 
@@ -162,12 +173,12 @@ single class with a single lock:
 
 | Gap | Notes |
 | --- | --- |
-| Linux + Android pipeline | The share root is always built as `\\Host\Share`; a Linux deployment can only serve the desktop pipeline. Add a configurable mount root to `SmbConnectionSettings.ShareRoot` to close this |
-| Web Admin UI auth | Deliberately absent ([security.md](./security.md#web-admin-ui)) |
 | Resumable uploads | Interrupted uploads restart from zero; OkHttp streams only |
 | Mapping containment | Targets are validated as UNC but not required to be under the configured share |
 | `IngestLog` growth | No built-in pruning ([operations.md](./operations.md#housekeeping)) |
-| Client-side photo browsing | Out of scope; the UI shows metadata only |
+| One admin credential | `AdminAuth` is a single user/password pair; no roles, no per-user audit |
+| HEIC/RAW previews | SkiaSharp cannot decode them, so the gallery shows a placeholder and offers the download |
+| Moving existing files | Changing `DateFolderLayout`, a device target folder or a mapping label never reorganises files already on the NAS |
 
 ## Release checklist
 

@@ -98,15 +98,19 @@ private fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     onStartDelete = { intentSender ->
                         deleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
                     },
+                    onOpenLog = { selectedTab = LogTabIndex },
                 )
 
                 1 -> OnboardingScreen(viewModel = viewModel)
-                else -> SettingsScreen(viewModel = viewModel)
+                2 -> SettingsScreen(viewModel = viewModel)
+                else -> LogScreen(viewModel = viewModel)
             }
         }
     }
 }
 
-private val Tabs = listOf("Dashboard", "Onboarding", "Settings")
+private const val LogTabIndex = 3
+
+private val Tabs = listOf("Dashboard", "Onboarding", "Settings", "Log")
 
 internal val ScreenPadding = 16.dp

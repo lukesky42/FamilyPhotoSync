@@ -7,16 +7,22 @@ Deploying, running, monitoring, backing up and recovering the service.
 | Platform | Host | SMB credentials | Android uploads | Notes |
 | --- | --- | --- | --- | --- |
 | Windows 10/11, Server | Windows Service via `UseWindowsService` | ✅ `WNetAddConnection2` binds credentials to the service logon session | ✅ | Fully supported |
-| Linux (systemd) | Works (`dotnet FamilyPhotoSync.Server.dll`) | ⚠️ Only if the share is already mounted and reachable as a local path | ⚠️ The effective share root is built as `\\Host\ShareName`, so the Android pipeline is Windows-first | Desktop staging works with `AssetStorage:AllowNonUncTargets=true` and mount-point target roots |
+| Linux (systemd) | Works (`dotnet FamilyPhotoSync.Server.dll`) | ✅ via a `cifs` mount + `NasSmbPolicy:LocalMountPath` | ✅ the share root becomes the mount path | Set `NasSmbPolicy:LocalMountPath=/mnt/familyphotos` (or the Settings field) and `AssetStorage:AllowNonUncTargets=true`. `MountedShareSmbSessionManager` verifies writability only |
 
-If you deploy on Linux, mount the share with `cifs` and set the mapping target to the mount path:
+If you deploy on Linux, mount the share with `cifs` and point the app at the mount:
 
 ```fstab
 //192.168.1.50/FamilyPhotos  /mnt/familyphotos  cifs  credentials=/etc/familyphotos.cred,uid=familyphotosync,gid=familyphotosync,iocharset=utf8  0 0
 ```
 
-`MountedShareSmbSessionManager` then verifies writability only. Extending the Linux path to the Android
-pipeline is described in [development.md](./development.md#known-gaps).
+```bash
+# appsettings.Production.json next to the dll, or environment variables
+NasSmbPolicy__LocalMountPath=/mnt/familyphotos
+AssetStorage__AllowNonUncTargets=true
+```
+
+`MountedShareSmbSessionManager` then verifies writability only (there is no SMB session to establish), and
+every pipeline — Android uploads, desktop staging, the gallery — resolves paths under the mount.
 
 ## Windows service
 
@@ -85,8 +91,10 @@ user (`chmod 700`).
     -Protocol TCP -LocalPort 5080 -Action Allow -Profile Private
   ```
 
-- The UI has **no authentication** — keep it on the trusted LAN or bind to `127.0.0.1` and use a
-  reverse proxy with auth ([security.md](./security.md#web-admin-ui)).
+- The admin UI is protected by the single application password from `AdminAuth` (default
+  `admin` / `CHANGE_ME_ADMIN`) — change it, and keep the port on the trusted LAN anyway because the
+  public gallery has no login at all ([security.md](./security.md#web-admin-ui)). Binding to
+  `127.0.0.1` plus a reverse proxy with TLS/auth remains the safest option.
 
 ## Upgrade
 
@@ -173,8 +181,9 @@ fresh-catalog case where the phone re-verifies and the archive heals itself, is 
 | `GET /healthz` | `200` = NAS writable, `503` = degraded (body has the error) — wire to your uptime monitor |
 | Dashboard | NAS status, totals, mapping status, recent activity |
 | Activity page | Filter by `Error` before/after a change |
-| Event Log / journald | Worker crashes, migration failures |
+| Event Log / journald | Worker crashes, migration failures, `Web Admin UI protected by AdminAuth user …`, default-password warning |
 | Daily digest | Per-source counts, mapping errors, last 10 errors |
+| Gallery `/Gallery` | Quickest way to confirm the share is readable, not only writable |
 
 Suggested alert: `/healthz` not `200` for 10 minutes.
 
@@ -184,6 +193,7 @@ Suggested alert: `/healthz` not `200` for 10 minutes.
 | --- | --- | --- |
 | Staging `.tmp` files | Deleted when older than 6 h by `StagingIngestWorker` | none |
 | `StagingLedger` | Pruned at 180 days on each full pass | none |
+| Gallery thumbnail cache | `{DataDirectory}/thumbnails`, one JPEG per archived file per size change | safe to delete at any time (regenerated on demand) |
 | `IngestLog` | **Grows forever** (one row per stored file, duplicate, warning, error) | trim periodically, see below |
 | Digest history | Not stored | none |
 

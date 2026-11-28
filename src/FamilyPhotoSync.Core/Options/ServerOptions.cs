@@ -1,3 +1,5 @@
+using FamilyPhotoSync.Core.Storage;
+
 namespace FamilyPhotoSync.Core.Options;
 
 /// <summary>Bound from the <c>Smtp</c> section; secrets are stored encrypted.</summary>
@@ -88,6 +90,12 @@ public sealed class AssetStorageOptions
     public const string SectionName = "AssetStorage";
 
     public const string DefaultStagingFolderName = ".staging";
+
+    /// <summary>
+    /// Archive grouping: <c>Month</c> (default) stores files in <c>{yyyy}/{MM}/…</c>,
+    /// <c>Day</c> keeps the older <c>{yyyy}/{MM}/{dd}/…</c> layout.
+    /// </summary>
+    public DateFolderLayout DateFolderLayout { get; set; } = DateFolderLayout.Month;
 
     public string StagingFolderName { get; set; } = DefaultStagingFolderName;
 

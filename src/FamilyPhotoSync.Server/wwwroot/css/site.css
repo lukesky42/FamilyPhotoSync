@@ -475,3 +475,95 @@ textarea:focus {
     border-radius: 8px;
     padding: 6px;
 }
+
+.login-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 4rem 1rem;
+}
+
+/* Gallery */
+.gallery-grid {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+.gallery-tile {
+    position: relative;
+    display: block;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.gallery-tile:hover {
+    border-color: var(--accent);
+    text-decoration: none;
+}
+
+.gallery-tile img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    object-fit: cover;
+    background: #e9edf2;
+}
+
+.gallery-tile .placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    font-family: Consolas, monospace;
+    font-size: 0.85rem;
+    color: var(--muted);
+    background: repeating-linear-gradient(45deg, #eef1f5, #eef1f5 10px, #e6eaf0 10px, #e6eaf0 20px);
+}
+
+.gallery-tile .caption {
+    padding: 0.45rem 0.6rem;
+    font-size: 0.8rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gallery-month {
+    display: block;
+    padding: 1rem 1.1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.gallery-month:hover {
+    border-color: var(--accent);
+    text-decoration: none;
+}
+
+.gallery-month .value {
+    font-size: 1.4rem;
+    font-weight: 650;
+}
+
+.gallery-lightbox {
+    display: flex;
+    justify-content: center;
+    background: #0b0f14;
+    border-radius: var(--radius);
+    padding: 1rem;
+    margin-bottom: 1rem;
+}
+
+.gallery-lightbox img {
+    max-width: 100%;
+    max-height: 78vh;
+    object-fit: contain;
+}

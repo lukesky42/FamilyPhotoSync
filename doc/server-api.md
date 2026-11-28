@@ -1,14 +1,20 @@
 # Server API reference
 
-Base URL: `http://{host}:5080`. Everything except `/healthz` requires a device token.
+Base URL: `http://{host}:5080`. The `/api/sync/*` endpoints require a device token; `/healthz` and
+the public gallery (`/gallery/*`) are anonymous.
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
 | `/api/sync/upload` | POST | Upload one media file (raw body) |
 | `/api/sync/verify?sha256=…` | GET | Is this asset already archived for this device? |
-| `/api/sync/policy` | GET | Retention, sync hour, limits, allowed extensions |
+| `/api/sync/policy` | GET | Retention, schedule, limits, allowed extensions |
 | `/api/sync/heartbeat` | POST | Touch last-seen, returns the same policy values |
+| `/gallery/thumb?path=…` | GET | JPEG thumbnail (480 px) of an archived file |
+| `/gallery/download?path=…` | GET | Original file, `inline=true` to display instead of download |
 | `/healthz` | GET | NAS writability probe for monitoring |
+
+The Razor Pages admin UI under `/` is protected by the application password (`AdminAuth`); see
+[security.md](./security.md#web-admin-ui).
 
 ## Authentication
 
@@ -42,7 +48,7 @@ Streams one file into the atomic staging writer. The body is the raw file, never
 
 | Header | Required | Notes |
 | --- | --- | --- |
-| `X-Device-Token` | yes | Device identity; also becomes the `{Label}` folder |
+| `X-Device-Token` | yes | Device identity; also selects the device's target folder |
 | `X-File-Name` | yes | Percent-encode non-ASCII (`My%20Photo.jpg`). A leading path is stripped |
 | `X-Sha256` | when `AndroidClientPolicy:RequireSha256Header` (default `true`) | Lower/upper-case hex of the file's SHA-256 |
 | `X-Captured-Utc` | no | `yyyy-MM-dd'T'HH:mm:ss` wall-clock capture time, used when the file has no EXIF date |
@@ -66,7 +72,7 @@ Streams one file into the atomic staging writer. The body is the raw file, never
   "message": null,
   "sha256": "9f2c…",
   "sizeBytes": 4137211,
-  "relativePath": "2026/11/28/LucaPhone/20261128_143210.jpg",
+  "relativePath": "2026/11/LucaPhone/20261128_143210.jpg",
   "storedFileName": "20261128_143210.jpg",
   "capturedAtLocal": "2026-11-28T14:32:10",
   "renamedForCollision": false
@@ -76,7 +82,7 @@ Streams one file into the atomic staging writer. The body is the raw file, never
 `200 OK` — duplicate (already in the catalog, or identical bytes at the destination):
 
 ```json
-{ "status": "duplicate", "message": "The asset is already present in the catalog.", "relativePath": "2026/11/28/LucaPhone/20261128_143210.jpg" }
+{ "status": "duplicate", "message": "The asset is already present in the catalog.", "relativePath": "2026/11/LucaPhone/20261128_143210.jpg" }
 ```
 
 `422 Unprocessable Entity` — hash mismatch (the `.tmp` is deleted):
@@ -128,7 +134,7 @@ curl.exe -X POST http://192.168.1.50:5080/api/sync/upload `
 | `sha256` | yes | Exactly 64 hex characters, otherwise `400` |
 
 ```json
-{ "exists": true, "relativePath": "2026/11/28/LucaPhone/20261128_143210.jpg", "sizeBytes": 4137211 }
+{ "exists": true, "relativePath": "2026/11/LucaPhone/20261128_143210.jpg", "sizeBytes": 4137211 }
 ```
 
 The lookup is scoped to the calling device's label: two phones with the same photo each get their own
@@ -142,17 +148,33 @@ copy. `exists: false` means "upload it".
 {
   "deviceName": "LucaPhone",
   "retentionDays": 14,
-  "preferredSyncHour": 2,
   "maxUploadBytes": 8589934592,
   "requireSha256": true,
   "allowedExtensions": [".jpg", ".jpeg", ".png", ".heic", ".heif", ".dng", ".raw",
                        ".mp4", ".mov", ".3gp", ".mkv", ".avi", ".webp"],
+  "schedule": {
+    "enabled": true,
+    "frequency": "Daily",
+    "hour": 2,
+    "minute": 30,
+    "dayOfWeek": 0
+  },
   "serverTimeUtc": "2026-11-28T16:05:00.1234567+00:00"
 }
 ```
 
-`retentionDays` already includes a per-device override. The phone uses `preferredSyncHour` for its
-WorkManager schedule and `retentionDays` to decide what may be deleted locally.
+| Field | Notes |
+| --- | --- |
+| `retentionDays` | already includes the per-device override; `0` disables local deletion |
+| `schedule.enabled` | per-device switch from **Devices → Edit**; `false` = manual only |
+| `schedule.frequency` | `Daily` (every 24 h) or `Weekly` (every 7 days); mirrors `ScheduleFrequency` |
+| `schedule.hour` / `minute` | local time on the phone (the phone computes the next run itself) |
+| `schedule.dayOfWeek` | `0` = Sunday … `6` = Saturday, used only by `Weekly` |
+
+The phone stores the schedule, re-enqueues its `PeriodicWorkRequest` when the values change, and runs
+only when **both** its own "Automatic backup" switch and `schedule.enabled` are on. Manual
+"Back up now" and "Delete verified copies" ignore both. `retentionDays` still drives the background
+cleanup reminder.
 
 ## POST /api/sync/heartbeat
 
@@ -168,6 +190,29 @@ Empty body. Updates `LastSeenUtc` and returns:
 ```
 
 `retentionDays` is an `int` here (the phone never needs a `null` override marker).
+
+---
+
+## GET /gallery/thumb and /gallery/download
+
+Anonymous, read-only access to the archive, used by the public gallery pages. Both take a path
+relative to the share root, exactly as stored in `SyncedAssets.RelativePath`
+(`2026/11/LucaPhone/20261128_143210.jpg`).
+
+| Endpoint | Query | Behaviour |
+| --- | --- | --- |
+| `/gallery/thumb` | `path` | `image/jpeg`, longest side 480 px, cached under `{DataDirectory}/thumbnails`. `415` for formats SkiaSharp cannot decode (HEIC, RAW), `404` for anything outside the archive |
+| `/gallery/download` | `path`, `inline` (optional) | Original bytes with range support. Without `inline` a `Content-Disposition: attachment` is added. Videos and large photos are streamed from the NAS |
+
+```bash
+curl -o thumb.jpg "http://192.168.1.50:5080/gallery/thumb?path=2026%2F11%2FLucaPhone%2F20261128_143210.jpg"
+curl -OJ "http://192.168.1.50:5080/gallery/download?path=2026%2F11%2FLucaPhone%2F20261128_143210.jpg"
+```
+
+`404` is returned for traversal attempts (`..`), absolute paths, `:` segments, dot-directories,
+non-media extensions and anything that resolves outside the share root. Because the pages are
+public, treat the whole gallery as "household LAN only" — see
+[security.md](./security.md#public-gallery).
 
 ---
 
@@ -205,6 +250,7 @@ blocks on a network call.
 | Size limit | `AndroidClientPolicy:MaxUploadBytes` (Kestrel + explicit check) |
 | Concurrency | Ingest is serialized inside the process; parallel uploads queue at the commit lock |
 | Retries | Safe to retry any request: identical bytes become a `200 duplicate` |
+| Auth | `/api/sync/*` = device token; `/gallery/*` + `/healthz` = anonymous; admin UI = cookie from `/Login` |
 | Timeouts | Uploads can take minutes for large videos; no server-side request timeout is configured |
 | CORS / HTTPS | Not enabled; the API is intended for the LAN. Terminate TLS at a reverse proxy if needed |
 | Versioning | No version segment yet; `OnboardingPayload.v` in the QR carries the client contract version |

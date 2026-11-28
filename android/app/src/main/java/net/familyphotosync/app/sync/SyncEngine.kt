@@ -2,6 +2,9 @@ package net.familyphotosync.app.sync
 
 import android.content.Context
 import net.familyphotosync.app.data.ServerConfig
+import net.familyphotosync.app.data.SyncLogEntry
+import net.familyphotosync.app.data.SyncLogKind
+import net.familyphotosync.app.data.SyncLogStore
 import net.familyphotosync.app.data.SyncPreferences
 import net.familyphotosync.app.media.MediaItem
 import net.familyphotosync.app.media.MediaStoreScanner
@@ -52,6 +55,7 @@ class SyncEngine(
     private val context: Context,
     private val api: SyncApiClient = SyncApiClient(),
     private val prefs: SyncPreferences = SyncPreferences(context),
+    private val log: SyncLogStore = SyncLogStore(context),
 ) {
     private val scanner = MediaStoreScanner(context.contentResolver)
 
@@ -72,9 +76,10 @@ class SyncEngine(
             val policy = api.fetchPolicy(config)
             retentionDays = policy.retentionDays
 
-            if (policy.preferredSyncHour != config.preferredSyncHour) {
-                prefs.config = config.copy(preferredSyncHour = policy.preferredSyncHour)
-                SyncScheduler.schedule(context, policy.preferredSyncHour)
+            if (policy.schedule != config.schedule) {
+                val updated = config.copy(schedule = policy.schedule)
+                prefs.config = updated
+                SyncScheduler.schedule(context, updated)
             }
 
             onProgress(SyncProgress(phase = "Scanning device media"))
@@ -148,11 +153,19 @@ class SyncEngine(
                                 prefs.markVerified(listOf(item.ledgerKey), System.currentTimeMillis())
                                 if (response.status == "stored") uploaded++ else duplicated++
                             }
-                            else -> failed++
+                            else -> {
+                                failed++
+                                recordFailure(
+                                    item = item,
+                                    statusCode = 0,
+                                    message = response.message ?: "The server answered '${response.status}'.",
+                                )
+                            }
                         }
                     }
                 } catch (ex: ApiException) {
                     failed++
+                    recordFailure(item = item, statusCode = ex.statusCode, message = FailureMessages.describe(ex))
                     if (ex.statusCode == 401) {
                         // Token revoked/rotated: stop hammering the server.
                         prefs.lastError = "The device token was rejected. Re-scan the onboarding QR code."
@@ -160,6 +173,7 @@ class SyncEngine(
                     }
                 } catch (ex: Exception) {
                     failed++
+                    recordFailure(item = item, statusCode = 0, message = FailureMessages.describe(ex))
                 }
 
                 processed++
@@ -213,9 +227,29 @@ class SyncEngine(
         return items.filter { it.ledgerKey in known && it.captureDateLocal.isBefore(horizon) }
     }
 
+    private fun recordFailure(item: MediaItem, statusCode: Int, message: String) {
+        log.add(
+            SyncLogEntry(
+                atMs = System.currentTimeMillis(),
+                kind = SyncLogKind.Failure,
+                fileName = item.displayName,
+                sizeBytes = item.sizeBytes,
+                statusCode = statusCode,
+                message = message,
+            ),
+        )
+    }
+
     private fun fail(message: String): SyncOutcome {
         prefs.lastError = message
         prefs.lastRunAtMs = System.currentTimeMillis()
+        log.add(
+            SyncLogEntry(
+                atMs = System.currentTimeMillis(),
+                kind = SyncLogKind.RunError,
+                message = message,
+            ),
+        )
         return SyncOutcome(success = false, error = message)
     }
 

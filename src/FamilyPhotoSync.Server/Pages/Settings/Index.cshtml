@@ -66,6 +66,16 @@
                 </div>
             </div>
 
+            <div class="field">
+                <label asp-for="Nas.LocalMountPath"></label>
+                <input asp-for="Nas.LocalMountPath" placeholder="(empty on Windows — uses the UNC share)" />
+                <span class="help">
+                    Linux (or tests): mount the share and use the mount point, e.g. <span class="mono">/mnt/familyphotos</span>.
+                    Requires <span class="mono">AssetStorage:AllowNonUncTargets = true</span>.
+                </span>
+                <span class="validation-error" asp-validation-for="Nas.LocalMountPath"></span>
+            </div>
+
             <div class="checkbox">
                 <input asp-for="Nas.ReconnectOnFailure" />
                 <label asp-for="Nas.ReconnectOnFailure"></label>

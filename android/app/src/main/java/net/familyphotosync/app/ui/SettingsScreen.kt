@@ -12,15 +12,19 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import net.familyphotosync.app.work.SyncScheduler
+import net.familyphotosync.app.work.SchedulePlanner
 import java.time.Duration
 
 @Composable
 fun SettingsScreen(viewModel: MainViewModel) {
+    val config = viewModel.config
+
     Column(
         modifier = Modifier
             .verticalScroll(rememberScrollState())
@@ -31,18 +35,60 @@ fun SettingsScreen(viewModel: MainViewModel) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Backup policy", style = MaterialTheme.typography.titleMedium)
 
-                InfoRow("Device name", viewModel.config?.deviceName ?: "not enrolled")
-                InfoRow("Server", viewModel.config?.serverUrl ?: "—")
-                InfoRow("Retention", "${viewModel.config?.retentionDays ?: 0} day(s) after server verification")
+                InfoRow("Device name", config?.deviceName ?: "not enrolled")
+                InfoRow("Server", config?.serverUrl ?: "—")
+                InfoRow("Retention", "${config?.retentionDays ?: 0} day(s) after server verification")
                 InfoRow("Confirmed items", viewModel.verifiedCount.toString())
+            }
+        }
+
+        Card {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Automatic backup", style = MaterialTheme.typography.titleMedium)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Back up on a schedule", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Off by default. Manual backup always works.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = config?.automaticSyncEnabled == true,
+                        onCheckedChange = { viewModel.setAutomaticSync(it) },
+                        enabled = config != null,
+                    )
+                }
+
+                HorizontalDivider()
+
                 InfoRow(
-                    "Next automatic run",
-                    "in ${formatDelay(SyncScheduler.initialDelayMillis(viewModel.config?.preferredSyncHour ?: 2))}",
+                    "Server schedule",
+                    when {
+                        config == null -> "not enrolled"
+                        !config.schedule.enabled -> "disabled on the server"
+                        else -> SchedulePlanner.describe(config.schedule)
+                    },
                 )
 
+                if (config != null && config.automaticSyncEnabled && config.schedule.enabled) {
+                    InfoRow(
+                        "Next automatic run",
+                        "in ${formatDelay(SchedulePlanner.nextRunDelayMillis(config.schedule))}",
+                    )
+                }
+
                 Text(
-                    "The daily pass runs over Wi-Fi only and is promoted to a foreground data-sync service, " +
-                        "so long 4K video uploads survive the screen turning off.",
+                    "The schedule (daily HH:mm or weekly day + HH:mm) is configured per device by the " +
+                        "administrator in the server's Devices page. A run starts only when this switch is on, " +
+                        "the server schedule is enabled and the phone is on Wi-Fi; it is promoted to a foreground " +
+                        "data-sync service so long 4K video uploads survive the screen turning off.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -51,7 +97,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
                 onClick = { viewModel.scheduleBackgroundSync() },
-                enabled = viewModel.config != null,
+                enabled = config != null,
                 modifier = Modifier.weight(1f),
             ) {
                 Text("Queue background pass")
@@ -59,13 +105,13 @@ fun SettingsScreen(viewModel: MainViewModel) {
 
             OutlinedButton(
                 onClick = { viewModel.forgetEnrolment() },
-                enabled = viewModel.config != null,
+                enabled = config != null,
             ) {
                 Text("Un-enrol")
             }
         }
 
-        if (viewModel.config != null) {
+        if (config != null) {
             Text(
                 "Un-enrol removes the server settings and the local sync history, so the next enrolment " +
                     "verifies every file again. Archived files are never touched.",
@@ -79,8 +125,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 Text("About", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "FamilyPhotoSync uploads original-quality photos and videos to the household NAS. " +
-                        "Files land in {YYYY}/{MM}/{DD}/{device}/ using the EXIF capture date, and duplicates are " +
-                        "skipped by SHA-256.",
+                        "Files land in {YYYY}/{MM}/{device}/ using the EXIF capture date (monthly layout), and " +
+                        "duplicates are skipped by SHA-256.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 HorizontalDivider()

@@ -16,9 +16,12 @@ public sealed record SmbConnectionSettings(
     string? Domain,
     string Username,
     string? Password,
-    bool ReconnectOnFailure = true)
+    bool ReconnectOnFailure = true,
+    string? LocalMountPath = null)
 {
-    public string ShareRoot => NasPath.BuildShareRoot(Host, ShareName);
+    public string ShareRoot => string.IsNullOrWhiteSpace(LocalMountPath)
+        ? NasPath.BuildShareRoot(Host, ShareName)
+        : LocalMountPath.Trim().TrimEnd('\\');
 
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(Host) && !string.IsNullOrWhiteSpace(ShareName);
@@ -30,7 +33,7 @@ public sealed record SmbConnectionSettings(
         : $"{Domain!.Trim()}\\{Username}";
 
     public override string ToString() =>
-        $"SMB {{ Host={Host}, Share={ShareName}, Domain={Domain ?? "-"}, User={Username}, Password={(HasPassword ? "***" : "-")} }}";
+        $"SMB {{ Host={Host}, Share={ShareName}, Domain={Domain ?? "-"}, User={Username}, Password={(HasPassword ? "***" : "-")}, LocalMount={(string.IsNullOrWhiteSpace(LocalMountPath) ? "-" : LocalMountPath)} }}";
 }
 
 public sealed record SmbConnectionResult(bool Connected, string? Error = null, bool Reauthenticated = false)

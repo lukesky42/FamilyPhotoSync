@@ -3,6 +3,7 @@ using FamilyPhotoSync.Core.Data;
 using FamilyPhotoSync.Core.Options;
 using FamilyPhotoSync.Core.Services;
 using FamilyPhotoSync.Core.Storage;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -19,7 +20,8 @@ public static class SyncApi
 
     public static IEndpointRouteBuilder MapSyncApi(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/api/sync");
+        // Phones authenticate with their own device token, not with the admin cookie.
+        var group = app.MapGroup("/api/sync").AllowAnonymous();
 
         group.MapPost("/upload", UploadAsync);
         group.MapGet("/verify", VerifyAsync);
@@ -85,6 +87,7 @@ public static class SyncApi
             {
                 Content = context.Request.Body,
                 SourceLabel = device.Name,
+                TargetSubfolder = device.TargetSubfolder,
                 TargetNasRoot = nas.ShareRoot,
                 FileName = fileName,
                 ExpectedSha256 = expectedSha,
@@ -157,10 +160,17 @@ public static class SyncApi
         {
             deviceName = device.Name,
             retentionDays = device.RetentionDaysOverride ?? policyValue.RetentionDays,
-            preferredSyncHour = policyValue.PreferredSyncHour,
             maxUploadBytes = policyValue.MaxUploadBytes,
             requireSha256 = policyValue.RequireSha256Header,
             allowedExtensions = ingestOptions.CurrentValue.AllowedExtensions,
+            schedule = new
+            {
+                enabled = device.ScheduleEnabled,
+                frequency = device.ScheduleFrequency.ToString(),
+                hour = device.ScheduleHour,
+                minute = device.ScheduleMinute,
+                dayOfWeek = device.ScheduleDayOfWeek
+            },
             serverTimeUtc = timeProvider.GetUtcNow()
         });
     }

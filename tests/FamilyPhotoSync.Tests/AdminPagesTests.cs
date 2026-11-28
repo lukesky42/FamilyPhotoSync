@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Text.RegularExpressions;
 using FamilyPhotoSync.Core.Services;
 using Microsoft.EntityFrameworkCore;
@@ -151,33 +151,71 @@ public sealed class AdminPagesTests : IClassFixture<FamilyPhotoSyncAppFactory>
     [Fact]
     public async Task Device_can_be_enrolled_from_the_admin_ui()
     {
-        var page = await _client.GetStringAsync("/Devices");
+        var page = await _client.GetStringAsync("/Devices/Edit");
         var token = ExtractAntiforgeryToken(page);
 
-        var response = await _client.PostAsync("/Devices?handler=Create", new FormUrlEncodedContent(new Dictionary<string, string>
+        var response = await _client.PostAsync("/Devices/Edit", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = token,
-            ["NewDevice.Name"] = "EnrolledFromUi",
-            ["NewDevice.PlatformLabel"] = "Samsung Galaxy S23"
+            ["Form.Id"] = "0",
+            ["Form.Name"] = "EnrolledFromUi",
+            ["Form.PlatformLabel"] = "Samsung Galaxy S23",
+            ["Form.TargetSubfolder"] = "Family/Enrolled",
+            ["Form.ScheduleEnabled"] = "true",
+            ["Form.ScheduleFrequency"] = "Weekly",
+            ["Form.ScheduleDayOfWeek"] = "3",
+            ["Form.ScheduleHour"] = "4",
+            ["Form.ScheduleMinute"] = "45",
+            ["Form.IsEnabled"] = "true"
         }));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         var devices = await _factory.GetService<IAndroidDeviceService>().ListAsync();
-        Assert.Contains(devices, d => d.Name == "EnrolledFromUi");
+        var device = Assert.Single(devices, d => d.Name == "EnrolledFromUi");
+
+        Assert.Equal("Family/Enrolled", device.TargetSubfolder);
+        Assert.True(device.ScheduleEnabled);
+        Assert.Equal(FamilyPhotoSync.Core.Data.ScheduleFrequency.Weekly, device.ScheduleFrequency);
+        Assert.Equal(3, device.ScheduleDayOfWeek);
+        Assert.Equal(4, device.ScheduleHour);
+        Assert.Equal(45, device.ScheduleMinute);
+    }
+
+    [Fact]
+    public async Task Device_target_folder_defaults_to_the_name_and_accepts_the_month_root()
+    {
+        var page = await _client.GetStringAsync("/Devices/Edit");
+        var token = ExtractAntiforgeryToken(page);
+
+        await _client.PostAsync("/Devices/Edit", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Form.Id"] = "0",
+            ["Form.Name"] = "RootPhone",
+            ["Form.PlatformLabel"] = "Pixel",
+            ["Form.TargetSubfolder"] = "/",
+            ["Form.IsEnabled"] = "true"
+        }));
+
+        var devices = await _factory.GetService<IAndroidDeviceService>().ListAsync();
+        var device = Assert.Single(devices, d => d.Name == "RootPhone");
+
+        Assert.Equal(string.Empty, device.TargetSubfolder);
     }
 
     [Fact]
     public async Task Device_enrolment_validates_the_name()
     {
-        var page = await _client.GetStringAsync("/Devices");
+        var page = await _client.GetStringAsync("/Devices/Edit");
         var token = ExtractAntiforgeryToken(page);
 
-        var response = await _client.PostAsync("/Devices?handler=Create", new FormUrlEncodedContent(new Dictionary<string, string>
+        var response = await _client.PostAsync("/Devices/Edit", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = token,
-            ["NewDevice.Name"] = "",
-            ["NewDevice.PlatformLabel"] = "POCO"
+            ["Form.Id"] = "0",
+            ["Form.Name"] = "",
+            ["Form.PlatformLabel"] = "POCO"
         }));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -305,3 +343,4 @@ public sealed class AdminPagesTests : IClassFixture<FamilyPhotoSyncAppFactory>
         return match.Groups[1].Value;
     }
 }
+

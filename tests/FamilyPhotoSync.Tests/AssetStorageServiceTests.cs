@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using FamilyPhotoSync.Core.Data;
 using FamilyPhotoSync.Core.Storage;
@@ -26,8 +26,8 @@ public sealed class AssetStorageServiceTests
         });
 
         Assert.Equal(IngestStatus.Stored, result.Status);
-        Assert.Equal("2026/11/28/LucaPhone/20261128_143210.jpg", result.RelativePath);
-        Assert.True(File.Exists(Path.Combine(env.NasRoot, "2026", "11", "28", "LucaPhone", "20261128_143210.jpg")));
+        Assert.Equal("2026/11/LucaPhone/20261128_143210.jpg", result.RelativePath);
+        Assert.True(File.Exists(Path.Combine(env.NasRoot, "2026", "11", "LucaPhone", "20261128_143210.jpg")));
 
         using var db = env.CreateDbContext();
         var asset = await db.SyncedAssets.SingleAsync();
@@ -88,7 +88,7 @@ public sealed class AssetStorageServiceTests
         Assert.True(second.RenamedForCollision);
         Assert.Equal($"IMG_0002_{second.Sha256![..6]}.jpg", second.StoredFileName);
         Assert.NotEqual(first.RelativePath, second.RelativePath);
-        Assert.Equal(2, Directory.GetFiles(Path.Combine(env.NasRoot, "2026", "11", "28", "LucaPhone")).Length);
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(env.NasRoot, "2026", "11", "LucaPhone")).Length);
     }
 
     [Fact]
@@ -151,7 +151,7 @@ public sealed class AssetStorageServiceTests
         });
 
         Assert.Equal(IngestStatus.Stored, result.Status);
-        Assert.Equal("2026/11/28/LucaPhone/evil.jpg", result.RelativePath);
+        Assert.Equal("2026/11/LucaPhone/evil.jpg", result.RelativePath);
         Assert.False(File.Exists(Path.Combine(env.NasRoot, "evil.jpg")));
     }
 
@@ -175,7 +175,7 @@ public sealed class AssetStorageServiceTests
         var collision = await first.Storage.IngestAsync(Request(first, "second-photo", "IMG_1.jpg"));
         Assert.True(collision.RenamedForCollision);
 
-        var filesAfterIngest = Directory.GetFiles(Path.Combine(nasRoot, "2026", "11", "28", "LucaPhone")).Length;
+        var filesAfterIngest = Directory.GetFiles(Path.Combine(nasRoot, "2026", "11", "LucaPhone")).Length;
         Assert.Equal(2, filesAfterIngest);
 
         // A wiped catalog: fresh database, same NAS folder (the phone is re-onboarded and re-uploads).
@@ -189,11 +189,78 @@ public sealed class AssetStorageServiceTests
         Assert.Equal(collision.RelativePath, recovered2.RelativePath);
 
         // No extra bytes on the NAS, but the catalog is whole again.
-        Assert.Equal(filesAfterIngest, Directory.GetFiles(Path.Combine(nasRoot, "2026", "11", "28", "LucaPhone")).Length);
+        Assert.Equal(filesAfterIngest, Directory.GetFiles(Path.Combine(nasRoot, "2026", "11", "LucaPhone")).Length);
 
         using var db = second.CreateDbContext();
         Assert.Equal(2, await db.SyncedAssets.CountAsync());
         Assert.Equal(2, db.SyncedAssets.Select(a => a.FullPath).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Day_layout_and_custom_subfolders_are_honoured()
+    {
+        using var dayLayout = TestEnvironment.Create(layout: DateFolderLayout.Day);
+
+        var dated = await dayLayout.Storage.IngestAsync(new IngestRequest
+        {
+            Content = dayLayout.Content("day-layout"),
+            SourceLabel = "LucaPhone",
+            TargetNasRoot = dayLayout.NasRoot,
+            FileName = "IMG_1000.jpg",
+            CapturedDateFallback = FallbackDate
+        });
+
+        Assert.Equal("2026/11/28/LucaPhone/IMG_1000.jpg", dated.RelativePath);
+
+        using var custom = TestEnvironment.Create();
+
+        var nested = await custom.Storage.IngestAsync(new IngestRequest
+        {
+            Content = custom.Content("nested"),
+            SourceLabel = "LucaPhone",
+            TargetSubfolder = "Family/Luca",
+            TargetNasRoot = custom.NasRoot,
+            FileName = "IMG_1001.jpg",
+            CapturedDateFallback = FallbackDate
+        });
+
+        Assert.Equal("2026/11/Family/Luca/IMG_1001.jpg", nested.RelativePath);
+
+        // Empty subfolder = files straight into the month folder.
+        var root = await custom.Storage.IngestAsync(new IngestRequest
+        {
+            Content = custom.Content("root"),
+            SourceLabel = "LucaPhone",
+            TargetSubfolder = string.Empty,
+            TargetNasRoot = custom.NasRoot,
+            FileName = "IMG_1002.jpg",
+            CapturedDateFallback = FallbackDate
+        });
+
+        Assert.Equal("2026/11/IMG_1002.jpg", root.RelativePath);
+        Assert.True(File.Exists(Path.Combine(custom.NasRoot, "2026", "11", "IMG_1002.jpg")));
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData("../escape")]
+    [InlineData("C:\\Windows")]
+    [InlineData("a/../../b")]
+    public async Task Traversal_in_the_target_subfolder_is_rejected(string subfolder)
+    {
+        using var env = TestEnvironment.Create();
+
+        var result = await env.Storage.IngestAsync(new IngestRequest
+        {
+            Content = env.Content("escape"),
+            SourceLabel = "LucaPhone",
+            TargetSubfolder = subfolder,
+            TargetNasRoot = env.NasRoot,
+            FileName = "IMG_1003.jpg",
+            CapturedDateFallback = FallbackDate
+        });
+
+        Assert.Equal(IngestStatus.InvalidRequest, result.Status);
     }
 
     [Fact]
@@ -228,6 +295,7 @@ public sealed class AssetStorageServiceTests
         });
 
         Assert.Equal(IngestStatus.Stored, result.Status);
-        Assert.Equal("2026/11/28/Luca_Phone/IMG_0005.jpg", result.RelativePath);
+        Assert.Equal("2026/11/Luca_Phone/IMG_0005.jpg", result.RelativePath);
     }
 }
+

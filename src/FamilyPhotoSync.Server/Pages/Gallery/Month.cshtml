@@ -1,0 +1,55 @@
+@page
+@model FamilyPhotoSync.Server.Pages.Gallery.GalleryMonthModel
+@{
+    ViewData["Title"] = Model.MonthTitle;
+}
+
+<div class="page-head">
+    <div>
+        <h1>@Model.MonthTitle</h1>
+        <p class="subtitle">@Model.Entries.Count file(s) · @DisplayFormat.Bytes(Model.TotalBytes)</p>
+    </div>
+    <a class="btn" asp-page="/Gallery/Index">← All months</a>
+</div>
+
+@if (Model.Folders.Count > 1)
+{
+    <div class="actions" style="margin-bottom: 1rem;">
+        <a class="btn btn-small @(string.IsNullOrEmpty(Model.Folder) ? "btn-primary" : "")"
+           asp-page="/Gallery/Month" asp-route-year="@Model.Year" asp-route-month="@Model.Month">All folders</a>
+        @foreach (var folder in Model.Folders)
+        {
+            <a class="btn btn-small @(string.Equals(Model.Folder, folder, StringComparison.OrdinalIgnoreCase) ? "btn-primary" : "")"
+               asp-page="/Gallery/Month" asp-route-year="@Model.Year" asp-route-month="@Model.Month" asp-route-folder="@folder">
+                @(string.IsNullOrEmpty(folder) ? "(month root)" : folder)
+            </a>
+        }
+    </div>
+}
+
+@if (Model.Entries.Count == 0)
+{
+    <section class="card">
+        <p class="empty">Nothing in this folder.</p>
+    </section>
+}
+else
+{
+    <div class="gallery-grid">
+        @foreach (var entry in Model.Entries)
+        {
+            <a class="gallery-tile" asp-page="/Gallery/View" asp-route-path="@entry.RelativePath">
+                @if (entry.IsPreviewable)
+                {
+                    <img src="/gallery/thumb?path=@Uri.EscapeDataString(entry.RelativePath)"
+                         alt="@entry.FileName" loading="lazy" />
+                }
+                else
+                {
+                    <span class="placeholder">@(entry.IsVideo ? "VIDEO" : "PREVIEW N/A")</span>
+                }
+                <span class="caption">@entry.FileName</span>
+            </a>
+        }
+    </div>
+}

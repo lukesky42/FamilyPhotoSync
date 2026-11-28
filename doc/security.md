@@ -10,6 +10,7 @@ not, and the controls available to you.
 | Someone on the same Wi-Fi | Can reach `:5080`, sniff unencrypted HTTP | ⚠️ LAN trust assumed (see [Hardening checklist](#hardening-checklist)) |
 | Malicious app on a family phone | Has the device token stored in app prefs | Token is per-device, token can be rotated/deleted server-side |
 | Thief with the phone | Full app data | Rotate token; app has no archive access |
+| Someone who can read `appsettings.json` | Knows the admin password | ⚠️ Single clear-text credential by design ([Web Admin UI](#web-admin-ui)) |
 | Someone with read access to the PC's disk | Can copy the DB/keys | Keys are DPAPI-protected per account (Windows); tokens/secrets are recoverable by design (see below) |
 | Compromised NAS account | Can read/overwrite the archive | Use a dedicated account limited to the share; the app never deletes archived files |
 | Network attacker in a routed path | MITM of the HTTP API | ⚠️ No TLS; use a reverse proxy if the LAN is not trusted |
@@ -20,6 +21,7 @@ Out of scope: multi-tenant isolation, internet exposure, regulatory compliance.
 
 | Secret | At rest | In transit | Displayed |
 | --- | --- | --- | --- |
+| Admin UI password | **Clear text** in `appsettings.json` (`AdminAuth:Password`) — deliberate, so a home admin can recover it | Plain HTTP POST to `/Login` (LAN assumption) | Only the `CHANGE_ME_ADMIN` warning banner |
 | NAS SMB password | Data Protection ciphertext in `AppSettings` (`NasSmb.PasswordProtected`) | Never sent over the network by the app (used locally by `WNetAddConnection2`) | Mask `••••••••` |
 | SMTP password | Data Protection (`Smtp.PasswordProtected`) | Sent to the SMTP server over TLS when configured | Mask |
 | Android device tokens | Data Protection (`AndroidDevices.ProtectedToken`) | `X-Device-Token` header (plaintext on the LAN) | Inside the onboarding QR only |
@@ -58,10 +60,14 @@ X-Device-Token: 64 hex chars (32 random bytes from RandomNumberGenerator)
 
 ## Archive protection
 
-- **UNC only.** `NasPath` rejects drive letters, relative roots and `..` segments, so a misconfigured
-  client cannot redirect writes to `C:\Windows` or a hidden share.
+- **UNC only** (or an explicitly configured local mount). `NasPath` rejects drive letters, relative
+  roots and `..` segments, so a misconfigured client cannot redirect writes to `C:\Windows` or a hidden
+  share.
 - **No traversal in names.** `X-File-Name` is reduced to its leaf name and sanitised (Windows reserved
-  names included), so a hostile client cannot escape `{Label}`.
+  names included), so a hostile client cannot escape its target folder. The per-device
+  `TargetSubfolder` is normalised by `ArchivePathBuilder.NormalizeSubfolder`, which rejects `..`, `:`,
+  empty segments, more than 8 levels and values over 200 characters. A subfolder can only be set by an
+  authenticated admin, never by a device.
 - **Hash verification.** A corrupted or truncated upload is rejected (`422`) and the `.tmp` removed.
 - **Append-only.** Neither the API nor the UI can delete or overwrite an archived file; a collision
   creates a new name instead.
@@ -70,23 +76,44 @@ X-Device-Token: 64 hex chars (32 random bytes from RandomNumberGenerator)
 
 ## Web Admin UI
 
-**There is no authentication or authorisation** (deliberate decision for a trusted LAN). Anyone who can
-reach port 5080 can:
+The whole admin UI (everything except `/gallery/*`, `/healthz` and `/Login`) is behind **one application
+password** from `AdminAuth` in `appsettings.json`:
 
-- read catalog metadata and activity (no passwords, no tokens, but file names and paths),
-- change NAS/SMTP settings and mappings,
-- enrol/disable devices and **read onboarding QR codes** (which contain a working token).
+| Control | Detail |
+| --- | --- |
+| Login | `/Login`, form POST with antiforgery token; credentials compared in constant time |
+| Session | Cookie auth, 8 hours sliding, `HttpOnly`, `SameSite=Lax`, `SecurePolicy = SameAsRequest` (HTTP is the default) |
+| Enforcement | Fallback authorization policy = `AdminAuthRequirement`; every page and every admin-only endpoint inherits it, and new pages cannot accidentally be anonymous |
+| Password storage | **Clear text in `appsettings.json`, by design.** Never stored in the database, never logged, never rendered |
+| Default value | `CHANGE_ME_ADMIN` → red banner in the UI + startup warning in the log |
+| Disabled gate | Empty `Username` or `Password` disables the check entirely (used by the test suite) — never publish like that |
+| Sign out | Top bar → **Sign out** (`POST /Login?handler=Logout`), which clears the cookie |
 
-Mitigations that are in place: antiforgery tokens on every POST form, no secrets rendered, no file
-download endpoints, exception handlers that do not echo stack traces in Production.
+Still true: one shared credential, no roles, no audit trail of *who* changed what, and no protection
+against someone who can read `appsettings.json` on the PC. Antiforgery tokens protect every POST form,
+no secrets are rendered, and Production exception handlers do not echo stack traces.
 
 If that is not acceptable:
 
 1. Bind Kestrel to `127.0.0.1` (`Kestrel:Endpoints:Http:Url`) and expose it through a reverse proxy
    with authentication and TLS (IIS, nginx, Caddy, Traefik).
 2. Keep the LAN network for phones separate from guest Wi-Fi (client isolation).
-3. Optionally add ASP.NET Core Identity / certificate auth to `Program.cs` — see
+3. Replace the cookie scheme with ASP.NET Core Identity / certificate auth in `Program.cs` — see
    [development.md](./development.md#add-a-web-admin-page).
+
+## Public gallery
+
+`/gallery/*` and the `/Gallery` pages are **anonymous on purpose**: the point is to browse the family
+archive from any tablet, phone or TV browser without typing a password. Consequences:
+
+- Anyone who can reach port 5080 can list and download every archived file.
+- Only files inside the archive root are served; `ArchiveBrowser.ResolveExistingFileAsync` rejects
+  `..`, `:`, dot-directories, non-media extensions and anything resolving outside the root, so the
+  gallery cannot be used to read other files on the PC.
+- Thumbnails are written to `{DataDirectory}/thumbnails` (local disk, not the NAS).
+- If the gallery must not be public, either keep port 5080 on the household LAN only, or put the whole
+  site behind the reverse proxy and drop the `.AllowAnonymous()` on `GalleryApi` and the gallery Pages
+  (`Program.cs` / `Api/GalleryApi.cs`).
 
 ## Transport
 
@@ -119,11 +146,12 @@ household (LAN + the mailbox you configure).
 ## Hardening checklist
 
 - [ ] Dedicated NAS account, rights limited to the photo share.
+- [ ] **Change `AdminAuth:Password`** away from `CHANGE_ME_ADMIN` (and keep the banner away).
 - [ ] `sc.exe config … obj=` dedicated service account (least privilege), password rotated.
 - [ ] Remove the plain `NasSmbPolicy:Password` / `Smtp:Password` from `appsettings*.json` after the
       first boot.
 - [ ] Firewall: port 5080 allowed only on the private profile / household subnet.
-- [ ] Guest Wi-Fi isolated from the LAN service.
+- [ ] Guest Wi-Fi isolated from the LAN service (the public gallery has no login).
 - [ ] Reverse proxy with auth + TLS if the UI is reachable beyond the household.
 - [ ] Delete disabled devices; rotate tokens for lost phones.
 - [ ] Back up catalog **and** key ring to offline media.

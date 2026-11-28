@@ -18,6 +18,12 @@ public sealed class NasSmbPolicyOptions
     /// <summary>Optional workgroup or domain.</summary>
     public string? Domain { get; set; }
 
+    /// <summary>
+    /// Optional local path (e.g. a Linux <c>cifs</c> mount) used instead of the UNC share root.
+    /// Use with <c>AssetStorage:AllowNonUncTargets = true</c>.
+    /// </summary>
+    public string? LocalMountPath { get; set; }
+
     /// <summary>Dedicated NAS service account.</summary>
     public string Username { get; set; } = string.Empty;
 

@@ -8,7 +8,9 @@ obj/
 .vs/
 
 ## Local runtime data (catalog, Data Protection keys, staged media)
-data/
+## Anchored so EF Core migrations under src/**/Data/Migrations stay tracked.
+/data/
+src/FamilyPhotoSync.Server/data/
 *.db
 *.db-shm
 *.db-wal

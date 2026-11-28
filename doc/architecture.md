@@ -18,14 +18,15 @@
 ```mermaid
 flowchart LR
     subgraph Phone["Android (3 phones)"]
-        WM["WorkManager<br/>daily @ preferred hour"] --> ENG["SyncEngine"]
+        WM["WorkManager<br/>per-device schedule"] --> ENG["SyncEngine"]
         ENG --> MS["MediaStore<br/>setRequireOriginal"]
         ENG --> OK["OkHttp<br/>streaming body"]
     end
 
     subgraph Server[".NET 10 host (Kestrel :5080)"]
         API["SyncApi<br/>/api/sync/*"]
-        UI["Razor Pages<br/>Web Admin UI"]
+        UI["Razor Pages<br/>admin UI + cookie auth"]
+        GAL["Gallery pages + /gallery/*<br/>public, anonymous"]
         SW["StagingIngestWorker"]
         NW["NasHealthCheckWorker"]
         DW["DailyDigestWorker"]
@@ -54,6 +55,7 @@ flowchart LR
     ST --> ACT --> DB
     API --> DB
     UI --> DB
+    GAL -->|"read files"| SHARE
     UI --> SET --> DB
     NW --> SMB
     NW --> DB
@@ -65,9 +67,11 @@ flowchart LR
 | Layer | Types |
 | --- | --- |
 | Host / composition | [`Program.cs`](../src/FamilyPhotoSync.Server/Program.cs), [`ServiceCollectionExtensions.cs`](../src/FamilyPhotoSync.Core/ServiceCollectionExtensions.cs) |
-| Inbound HTTP | [`SyncApi`](../src/FamilyPhotoSync.Server/Api/SyncApi.cs), [`Pages`](../src/FamilyPhotoSync.Server/Pages) |
+| Inbound HTTP | [`SyncApi`](../src/FamilyPhotoSync.Server/Api/SyncApi.cs), [`GalleryApi`](../src/FamilyPhotoSync.Server/Api/GalleryApi.cs), [`Pages`](../src/FamilyPhotoSync.Server/Pages) |
+| Auth | [`AdminAuthOptions`](../src/FamilyPhotoSync.Core/Options/AdminAuthOptions.cs), [`AdminAuthRequirement`](../src/FamilyPhotoSync.Server/Infrastructure/AdminAuthRequirement.cs) (fallback policy), Razor Pages `/Login` |
 | Orchestration | [`StagingIngestRunner`](../src/FamilyPhotoSync.Core/Services/StagingIngestRunner.cs), [`NasMonitorService`](../src/FamilyPhotoSync.Core/Services/NasMonitorService.cs), [`DigestService`](../src/FamilyPhotoSync.Core/Services/DigestService.cs) |
-| Domain / IO | [`AssetStorageService`](../src/FamilyPhotoSync.Core/Storage/AssetStorageService.cs), [`MediaDateResolver`](../src/FamilyPhotoSync.Core/Storage/MediaDateResolver.cs), [`NasPath`](../src/FamilyPhotoSync.Core/Storage/NasPath.cs), [`ISmbSessionManager`](../src/FamilyPhotoSync.Core/Smb/ISmbSessionManager.cs) |
+| Domain / IO | [`AssetStorageService`](../src/FamilyPhotoSync.Core/Storage/AssetStorageService.cs), [`ArchivePathBuilder`](../src/FamilyPhotoSync.Core/Storage/ArchivePathBuilder.cs), [`MediaDateResolver`](../src/FamilyPhotoSync.Core/Storage/MediaDateResolver.cs), [`NasPath`](../src/FamilyPhotoSync.Core/Storage/NasPath.cs), [`ISmbSessionManager`](../src/FamilyPhotoSync.Core/Smb/ISmbSessionManager.cs) |
+| Gallery | [`ArchiveBrowser`](../src/FamilyPhotoSync.Server/Infrastructure/ArchiveBrowser.cs) (path sandbox), [`ThumbnailService`](../src/FamilyPhotoSync.Server/Infrastructure/ThumbnailService.cs) (SkiaSharp + disk cache) |
 | Cross-cutting | [`ActivityLog`](../src/FamilyPhotoSync.Core/Services/ActivityLog.cs), [`SecretProtector`](../src/FamilyPhotoSync.Core/Security/SecretProtector.cs), [`AppSettingsStore`](../src/FamilyPhotoSync.Core/Services/AppSettingsStore.cs) |
 
 ## Processes and timers
@@ -100,11 +104,11 @@ sequenceDiagram
         P->>A: POST /api/sync/upload<br/>X-File-Name, X-Sha256, X-Captured-Utc
         A->>A: device token → AndroidDevices (fixed-time compare)
         A->>A: NAS status fresh? else probe
-        A->>S: IngestAsync(stream)
+        A->>S: IngestAsync(stream, TargetSubfolder = device.TargetSubfolder)
         S->>N: write .staging/{guid}.tmp (streaming hash)
         S->>S: compare with X-Sha256 → 422 on mismatch
         S->>S: dedup (label,hash) + destination content
-        S->>N: move to YYYY/MM/DD/Label/name
+        S->>N: move to YYYY/MM[/DD]/<target>/name
         S->>S: insert SyncedAsset + ActivityLog
         S-->>A: Stored / Duplicate
         A-->>P: 201 / 200 (+ relativePath)
@@ -165,6 +169,31 @@ stateDiagram-v2
 - On non-Windows hosts `MountedShareSmbSessionManager` assumes the OS mounted the share and only
   verifies writability.
 
+## Gallery flow
+
+```mermaid
+flowchart LR
+    B["Browser (no login)"] --> GI["/Gallery<br/>month index"]
+    GI --> GM["/Gallery/Month?year&month"]
+    GM --> GV["/Gallery/View?path=…"]
+    GM --> TH["/gallery/thumb?path=…"]
+    GV --> DL["/gallery/download?path=…"]
+    TH --> AB["IArchiveBrowser<br/>sandbox + resolve"]
+    DL --> AB
+    AB --> ROOT[["storage root<br/>(share or local mount)"]]
+    TH --> TC[("thumbnail cache<br/>{DataDirectory}/thumbnails")]
+    GI -.->|"month scan"| ROOT
+```
+
+- `ArchiveBrowser` walks `{root}/{yyyy}/{MM}/**`, groups by month and by first-level folder (device or
+  target folder), and resolves every request back through a containment check: no `..`, `:`, dot
+  directories, symlink escapes or non-media extensions.
+- Thumbnails are rendered with SkiaSharp and cached on **local** disk, keyed by
+  `(path, size, last-write)`; the NAS is only read when the cache misses. HEIC/RAW return `415` and the
+  UI shows a placeholder instead.
+- Downloads stream from the NAS with range support, so the browser can seek inside videos without
+  copying the file to the server disk.
+
 ## Design decisions
 
 | Decision | Why | Trade-off |
@@ -177,6 +206,12 @@ stateDiagram-v2
 | Data Protection for secrets **and** device tokens | one key ring, DPAPI-protected on Windows | rotating the key ring requires re-entering secrets and re-onboarding phones |
 | Ledger instead of "delete after ingest" only | `KeepSource` mappings and re-polling must not re-upload | 180-day pruning window |
 | Consent-based local deletion | Android forbids silent deletion of other apps' media | one confirmation dialog per cleanup batch |
+| Automatic backups need two switches | the household decides per phone (client) and per device (server) without touching the other side | two places to look; both are shown in the app and on the device page |
+| Per-device schedule in SQLite, not `appsettings` | each phone is different and the admin edits it in the UI while the service runs | not visible in the config file (documented in [configuration.md](./configuration.md#androidclientpolicy)) |
+| Monthly layout by default (`{yyyy}/{MM}`) | a month is the unit people browse; fewer folders on the NAS and in the gallery | one folder may hold thousands of files; `AssetStorage:DateFolderLayout = Day` restores the old scheme |
+| Per-device `TargetSubfolder`, empty = month root | one phone may want its own folder, another wants everything mixed | files are never moved when the value changes |
+| Single clear-text admin password in `appsettings.json` | recoverable on a home server, zero user management | one shared credential; the UI warns while the default is in use |
+| Public gallery without login | the point is browsing from any TV/tablet in the house | anyone on the LAN can download the archive |
 | `EnsureCreated` replaced by migrations | schema evolution for a long-lived service | pre-existing dev databases must be recreated |
 
 ## Failure handling
@@ -203,11 +238,13 @@ stateDiagram-v2
 | `IEmailSender` | MailKit SMTP | use a webhook or a different mail service |
 | `IActivityLog` | SQLite + `ILogger` | add Seq/Application Insights sinks |
 | `IAndroidDeviceService` | SQLite + Data Protection tokens | integrate with an identity provider |
+| `IArchiveBrowser` | share-root sandbox over the resolved storage root | swap SMB for WebDAV/S3 |
+| `IThumbnailService` | SkiaSharp JPEG 480 px + disk cache | use libvips or pre-generated proxies |
 
 ## Non-goals
 
-- No multi-user accounts or per-user permissions; the UI is trusted-LAN only
-  ([security.md](./security.md)).
-- No photo browsing/streaming from the NAS; the UI lists metadata only.
-- No deleting of archived files from the UI — the archive is append-only by design.
+- No multi-user accounts or per-user permissions; a single application password gates the admin UI and
+  the gallery is public ([security.md](./security.md)).
+- No editing of archived files from the UI — the archive is append-only by design (the gallery can only
+  read and download).
 - No cloud relay; everything stays on the local network.

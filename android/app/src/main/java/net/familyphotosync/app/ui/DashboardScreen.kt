@@ -19,12 +19,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import net.familyphotosync.app.media.MediaPermissions
+import net.familyphotosync.app.work.SchedulePlanner
 import java.text.DateFormat
 import java.util.Date
 
@@ -32,6 +34,7 @@ import java.util.Date
 fun DashboardScreen(
     viewModel: MainViewModel,
     onStartDelete: (android.content.IntentSender) -> Unit,
+    onOpenLog: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -67,7 +70,7 @@ fun DashboardScreen(
 
         CleanupCard(viewModel, onStartDelete)
 
-        LastRunCard(viewModel)
+        LastRunCard(viewModel, onOpenLog)
     }
 }
 
@@ -96,6 +99,20 @@ private fun StatusCard(viewModel: MainViewModel) {
                 "${viewModel.verifiedCount} item(s) confirmed by the server",
                 style = MaterialTheme.typography.bodySmall,
             )
+
+            if (config != null) {
+                val automatic = config.automaticSyncEnabled && config.schedule.enabled
+                Text(
+                    if (automatic) {
+                        "Automatic backup: ${SchedulePlanner.describe(config.schedule)} (Wi-Fi)"
+                    } else if (!config.automaticSyncEnabled) {
+                        "Automatic backup off on this phone — manual only"
+                    } else {
+                        "Automatic backup paused by the server schedule"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
     }
 }
@@ -179,31 +196,33 @@ private fun BackupProgress(viewModel: MainViewModel) {
 
 @Composable
 private fun CleanupCard(viewModel: MainViewModel, onStartDelete: (android.content.IntentSender) -> Unit) {
-    val deletableCount = viewModel.deletable.size
-    if (deletableCount == 0) return
-
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("$deletableCount verified item(s) can be removed", style = MaterialTheme.typography.titleSmall)
+            Text("Local cleanup", style = MaterialTheme.typography.titleSmall)
             Text(
-                "These files are already archived on the NAS and are older than the retention window. " +
-                    "Android asks for confirmation once for the whole batch.",
+                "${viewModel.deletable.size} verified item(s) still stored on this phone.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            Button(
+            Text(
+                "Deleting frees space once the NAS copy is confirmed. Android asks for confirmation " +
+                    "once for the whole batch.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(
                 onClick = {
                     val pending: PendingIntent? = viewModel.deleteVerifiedCopies()
                     pending?.let { onStartDelete(it.intentSender) }
                 },
+                enabled = viewModel.deletable.isNotEmpty(),
             ) {
-                Text("Remove local copies")
+                Text("Delete verified copies")
             }
         }
     }
 }
 
 @Composable
-private fun LastRunCard(viewModel: MainViewModel) {
+private fun LastRunCard(viewModel: MainViewModel, onOpenLog: () -> Unit) {
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Last run", style = MaterialTheme.typography.labelMedium)
@@ -222,6 +241,12 @@ private fun LastRunCard(viewModel: MainViewModel) {
             viewModel.lastError?.let {
                 Box(Modifier.fillMaxWidth()) {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            if (viewModel.logEntries.isNotEmpty()) {
+                TextButton(onClick = onOpenLog) {
+                    Text("See which files failed (${viewModel.logEntries.size})")
                 }
             }
         }

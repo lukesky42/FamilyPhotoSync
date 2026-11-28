@@ -16,7 +16,7 @@ class EnrolmentPolicyTest {
         serverUrl = serverUrl,
         token = token,
         retentionDays = 14,
-        preferredSyncHour = 2,
+        automaticSyncEnabled = false,
     )
 
     @Test

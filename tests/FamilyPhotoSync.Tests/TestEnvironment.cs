@@ -47,7 +47,11 @@ internal sealed class TestEnvironment : IDisposable
         return scope.ServiceProvider.GetRequiredService<FamilyPhotoSyncDbContext>();
     }
 
-    public static TestEnvironment Create(IMediaDateResolver? dateResolver = null, bool allowLocalPaths = true, string? nasRootOverride = null)
+    public static TestEnvironment Create(
+        IMediaDateResolver? dateResolver = null,
+        bool allowLocalPaths = true,
+        string? nasRootOverride = null,
+        DateFolderLayout layout = DateFolderLayout.Month)
     {
         var root = nasRootOverride ?? Path.Combine(Path.GetTempPath(), $"fps-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -61,7 +65,11 @@ internal sealed class TestEnvironment : IDisposable
         services.AddSingleton<IActivityLog, ActivityLog>();
         services.AddSingleton(dateResolver ?? new MediaDateResolver(NullLogger<MediaDateResolver>.Instance));
         services.AddSingleton<IOptionsMonitor<AssetStorageOptions>>(
-            new TestOptionsMonitor<AssetStorageOptions>(new AssetStorageOptions { AllowNonUncTargets = allowLocalPaths }));
+            new TestOptionsMonitor<AssetStorageOptions>(new AssetStorageOptions
+            {
+                AllowNonUncTargets = allowLocalPaths,
+                DateFolderLayout = layout
+            }));
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IAssetStorageService, AssetStorageService>();
 

@@ -1,0 +1,48 @@
+@page
+@model FamilyPhotoSync.Server.Pages.Gallery.GalleryIndexModel
+@{
+    ViewData["Title"] = "Gallery";
+    Layout = "_Layout";
+}
+
+<div class="page-head">
+    <div>
+        <h1>Family gallery</h1>
+        <p class="subtitle">
+            @if (Model.Months.Count == 0)
+            {
+                <span>No media in the archive yet.</span>
+            }
+            else
+            {
+                <span>@Model.TotalFiles file(s) · @DisplayFormat.Bytes(Model.TotalBytes) · newest first</span>
+            }
+        </p>
+    </div>
+</div>
+
+@if (Model.Months.Count == 0)
+{
+    <section class="card">
+        <p class="empty">
+            The archive is empty or the NAS share is not reachable right now.
+            @if (User.Identity?.IsAuthenticated == true)
+            {
+                <a asp-page="/Index">Check the dashboard</a>
+            }
+        </p>
+    </section>
+}
+else
+{
+    <div class="grid grid-3">
+        @foreach (var month in Model.Months)
+        {
+            var date = new DateTime(month.Year, month.Month, 1);
+            <a class="gallery-month" asp-page="/Gallery/Month" asp-route-year="@month.Year" asp-route-month="@month.Month">
+                <div class="value">@date.ToString("MMMM yyyy")</div>
+                <div class="subtitle">@month.FileCount file(s) · @DisplayFormat.Bytes(month.TotalBytes)</div>
+            </a>
+        }
+    </div>
+}

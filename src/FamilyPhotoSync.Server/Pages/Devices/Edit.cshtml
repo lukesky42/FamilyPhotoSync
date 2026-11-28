@@ -1,0 +1,102 @@
+@page
+@model DeviceEditModel
+@{
+    ViewData["Title"] = Model.IsNew ? "Enrol device" : "Edit device";
+}
+
+<div class="page-head">
+    <div>
+        <h1>@(Model.IsNew ? "Enrol a device" : Model.Form.Name)</h1>
+        <p class="subtitle">
+            The target folder decides where this phone's files land: <span class="mono">{root}\{yyyy}\{MM}\{target}</span>.
+            Leave it empty to store them directly in the month folder.
+        </p>
+    </div>
+    <a class="btn" asp-page="/Devices/Index">Back to devices</a>
+</div>
+
+<section class="card" style="max-width: 860px;">
+    <form method="post">
+        <input type="hidden" asp-for="Form.Id" />
+        <div asp-validation-summary="ModelOnly" class="validation-error"></div>
+
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="Form.Name"></label>
+                <input asp-for="Form.Name" placeholder="LucaPhone" />
+                <span class="help">Used as the device identity (and shown in the activity log).</span>
+                <span class="validation-error" asp-validation-for="Form.Name"></span>
+            </div>
+            <div class="field">
+                <label asp-for="Form.PlatformLabel"></label>
+                <input asp-for="Form.PlatformLabel" placeholder="Samsung Galaxy S23" />
+            </div>
+        </div>
+
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="Form.TargetSubfolder"></label>
+                <input asp-for="Form.TargetSubfolder" placeholder="LucaPhone (or Family/Luca, or empty for the month root)" />
+                <span class="help">Relative folder under <span class="mono">{yyyy}\{MM}</span>. Empty = month root; nested paths are allowed.</span>
+                <span class="validation-error" asp-validation-for="Form.TargetSubfolder"></span>
+            </div>
+            <div class="field">
+                <label asp-for="Form.RetentionDaysOverride"></label>
+                <input asp-for="Form.RetentionDaysOverride" type="number" min="0" max="3650" />
+                <span class="help">Blank uses the server default. 0 disables local deletion.</span>
+            </div>
+        </div>
+
+        <h2 style="margin-top: 1.25rem;">Automatic backup</h2>
+        <p class="subtitle" style="margin-bottom: .75rem;">
+            The phone only runs automatically when this is enabled <em>and</em> its own switch is on.
+            Manual "Back up now" and "Delete verified copies" always work.
+        </p>
+
+        <div class="checkbox">
+            <input asp-for="Form.ScheduleEnabled" />
+            <label asp-for="Form.ScheduleEnabled"></label>
+        </div>
+
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="Form.ScheduleFrequency"></label>
+                <select asp-for="Form.ScheduleFrequency"
+                        asp-items="Html.GetEnumSelectList<FamilyPhotoSync.Core.Data.ScheduleFrequency>()"></select>
+            </div>
+            <div class="field">
+                <label asp-for="Form.ScheduleDayOfWeek"></label>
+                <select asp-for="Form.ScheduleDayOfWeek">
+                    @for (var day = 0; day < Model.WeekDays.Count; day++)
+                    {
+                        <option value="@day">@Model.WeekDays[day]</option>
+                    }
+                </select>
+                <span class="help">Ignored for daily schedules.</span>
+            </div>
+        </div>
+
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="Form.ScheduleHour"></label>
+                <input asp-for="Form.ScheduleHour" type="number" min="0" max="23" />
+                <span class="validation-error" asp-validation-for="Form.ScheduleHour"></span>
+            </div>
+            <div class="field">
+                <label asp-for="Form.ScheduleMinute"></label>
+                <input asp-for="Form.ScheduleMinute" type="number" min="0" max="59" />
+                <span class="validation-error" asp-validation-for="Form.ScheduleMinute"></span>
+            </div>
+        </div>
+
+        <div class="checkbox">
+            <input asp-for="Form.IsEnabled" />
+            <label asp-for="Form.IsEnabled"></label>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">@(Model.IsNew ? "Enrol device" : "Save changes")</button>
+            <a class="btn" asp-page="/Devices/Index">Cancel</a>
+        </div>
+    </form>
+</section>

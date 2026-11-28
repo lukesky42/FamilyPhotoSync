@@ -7,15 +7,20 @@ Fast lookup first, deeper sections below. Log messages are quoted exactly as the
 | Symptom | Section |
 | --- | --- |
 | UI unreachable from the phone | [Connectivity](#connectivity) |
+| Asked for a password on every admin page / login rejected | [Admin login](#admin-login) |
 | `Test connection` fails | [NAS and SMB](#nas-and-smb) |
 | `503 nasUnavailable` on uploads | [NAS and SMB](#nas-and-smb) |
+| Files land in the wrong folder | [Archive layout](#archive-layout) |
 | Mapping shows *Source folder … is not available* | [Desktop staging](#desktop-staging) |
 | Files never appear under a mapping | [Desktop staging](#desktop-staging) |
 | Phone says *not enrolled* / `401` | [Android](#android-client) |
 | Phone uploads `422` | [Android](#android-client) |
+| Which files failed to upload | [Android](#android-client) |
+| Automatic backup never starts | [Schedules](#schedules) |
 | Photos land in the wrong day folder | [Capture date](#capture-date) |
 | Duplicate not detected | [Deduplication](#deduplication) |
 | Cleanup button does nothing / no dialog | [Local cleanup](#local-cleanup-on-the-phone) |
+| Gallery empty, no thumbnails or `415` | [Gallery](#gallery) |
 | Digest never arrives | [E-mail digest](#e-mail-digest) |
 | Service does not start / exits immediately | [Service lifecycle](#service-lifecycle) |
 | Catalog looks empty after upgrade | [Database](#database) |
@@ -46,6 +51,34 @@ something else; regenerate it from **Devices → Show QR**.
 `http://localhost:5080` was generated while browsing via `localhost`. The Devices page flags this
 ("Phones cannot reach …") and offers a prefilled LAN address; the value is also editable in
 **Settings → Server address for Android phones** (`Server:PublicBaseUrl` is the file fallback).
+
+---
+
+## Admin login
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Every page redirects to `/Login` | `AdminAuth` is configured and there is no valid cookie (8 h, sliding) | Sign in again |
+| *The user name or password is not correct.* | Value differs from `appsettings.json` (or the environment override) | Fix the file / `AdminAuth__Password`, restart |
+| No login page at all, everything is open | `AdminAuth:Username` or `Password` is empty — the gate is disabled | Set both, restart |
+| Red banner *The admin password is still the default* | `Password` is `CHANGE_ME_ADMIN` | Change it; the banner and the startup warning disappear |
+| Login loop after a reverse proxy | The proxy strips the auth cookie or rewrites the path | Keep `Path=/`, forward `Cookie`/`Set-Cookie` |
+
+There is no password reset flow: edit `appsettings.json`, restart the service, sign in. Existing cookies
+stay valid until they expire, so delete the site data if you want to force a re-login after a password
+change.
+
+---
+
+## Archive layout
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Files land in `\2026\11\28\` | `AssetStorage:DateFolderLayout` is `Day` | Set it to `Month` (or remove the key) and restart — new files only, nothing is moved |
+| Files land directly in the month folder | The device's **Target folder** is empty — that is the documented "month root" behaviour | Set a target folder in **Devices → Edit** |
+| Two devices share one folder | Both have the same target folder | Intentional and allowed; duplicates are still detected per device |
+| *The target folder must be a relative path* / value rejected | The target folder contains `..`, `:`, empty segments, more than 8 levels or more than 200 characters | Use a plain relative path such as `Family/Luca` |
+| Old files are not in the new layout | Changing the layout or the target folder never moves existing files | Move them by hand if you really want one layout everywhere |
 
 ---
 
@@ -122,12 +155,13 @@ only when the file is ingested again — delete it manually or clear the lock).
 | *CLEARTEXT communication to … not permitted by network security policy* | Android 9+ blocks plain HTTP; the installed APK predates the network-security-config fix | Install the current APK (`android/app/src/main/res/xml/network_security_config.xml` permits cleartext for the LAN server) |
 | Upload returns `503` | Server cannot write to the NAS | Fix the NAS first; the phone keeps the file |
 | Upload returns `413` | File larger than `MaxUploadBytes` | Raise the limit (needs a restart) or record shorter clips |
-| *Backup finished: 0 uploaded, 0 already archived, N failed* | Per-file failures | Server **Activity** filter `Level=Error`, category `Android` |
+| *Backup finished: 0 uploaded, 0 already archived, N failed* | Per-file failures | Open the app's **Log** tab: one line per file with the reason (HTTP status, NAS unavailable, network policy…). The server's **Activity** page (filter `Level=Error`, category `Android`) shows the request side |
 | Nothing happens at night | WorkManager constraints: needs unmetered network and battery not low; doze can delay the job | Use **Queue** while charging on Wi-Fi; check `adb shell dumpsys jobscheduler` |
 | Phone says *Everything is already backed up* although the server's Assets page is empty | The phone was enrolled against another server/token but kept its old ledger. Current builds clear the ledger automatically when the URL or token changes; for an older build use Settings → **Un-enrol**, then scan the QR again |
 | After switching servers the first run is slow | The ledger was cleared, so every file is hashed and `verify`-checked once; nothing is re-uploaded when the server already has it |
 | Progress frozen for minutes on one video | Large file streaming; notification updates every 8 MB / 2 s | Normal |
-| *Remove local copies* shows no dialog | API < 30 (direct delete) or nothing eligible | Check retention days and the verified count |
+| **Delete verified copies** shows no dialog | API < 30 deletes directly; or the card shows 0 verified items | Check the count on the card / the confirmed-item counter |
+| **No automatic runs at all** | Either the phone switch or the server schedule is off | See [Schedules](#schedules) |
 
 **Reading app logs**
 
@@ -141,6 +175,39 @@ duplicated).
 
 ---
 
+## Schedules
+
+Automatic backups need **both** switches — this is the most common cause of "it never runs":
+
+| Check | Where |
+| --- | --- |
+| Phone switch | App → **Settings → Automatic backup** (off by default after enrolment) |
+| Server switch | Server → **Devices → Edit → Automatic backup** for that device |
+| Time window | Same page: `Daily` at `HH:mm`, or `Weekly` on the chosen day at `HH:mm` (the phone's local time) |
+| Network/battery | WorkManager needs unmetered Wi-Fi and battery not low; doze can delay a run by hours |
+| Did it run? | Dashboard → *Last run* card, or `adb shell dumpsys jobscheduler \| findstr familyphotosync` |
+
+- The phone learns the schedule from `GET /api/sync/policy`; a change on the server is picked up at the
+  next run or heartbeat, not instantly.
+- Turning the phone switch on while the server schedule is disabled shows *"Automatic backup is on here,
+  but the server schedule for this device is off"*.
+- Manual **Back up now** / **Queue** / **Delete verified copies** ignore both switches.
+
+---
+
+## Gallery
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `/Gallery` lists no months | NAS not reachable, or `{root}/{yyyy}/{MM}` contains no media | Check `/healthz`; the gallery reads the share live |
+| Month folder empty although files exist | Files live in the old `{yyyy}/{MM}/{dd}` layout — the month page only lists first-level folders | Still listed under **All folders**; use `AssetStorage:DateFolderLayout = Month` going forward |
+| Tiles show *PREVIEW N/A* / `415` | SkiaSharp cannot decode HEIC/RAW | Use **Download original**; browsers rarely display HEIC either |
+| Thumbnails slow on first visit | Thumbnails are generated on demand and cached | Second visit is fast; the cache lives in `{DataDirectory}/thumbnails` |
+| `404` on a thumbnail or download | Path outside the archive, or the file was moved/renamed on the NAS | Refresh; the catalog row may be stale |
+| Gallery asks for the admin password | The `.AllowAnonymous()` on the gallery Pages/`GalleryApi` was removed | Revert it, or accept that the gallery is protected |
+
+---
+
 ## Capture date
 
 If a photo lands in today's folder instead of the day it was taken:
@@ -150,6 +217,9 @@ If a photo lands in today's folder instead of the day it was taken:
 3. `FileCreated` / `FileModified` means neither existed — typical for files copied by iCloud/Dropbox
    that lost EXIF, or for `.heic` variants without metadata.
 4. `Unknown` means timestamps were implausible (< 1990 or in the future) and the service clock was used.
+
+With the default `Month` layout the folder is `{yyyy}/{MM}`, so "wrong day" means "wrong month"; the
+day of the capture is still recorded in `CapturedAtLocal` and shown on the Assets page.
 
 Photos are never moved after the fact. Fixing the folder layout for existing files is a manual NAS
 operation; to avoid it, check a few files from a new source first.
@@ -173,7 +243,9 @@ The catalog key is `(SourceLabel, Sha256Hash)`.
 
 ## Local cleanup on the phone
 
-- Requires `retentionDays > 0`, files confirmed by the server, and capture older than the horizon.
+- Requires the file to be confirmed by the server. The automatic reminder also needs
+  `retentionDays > 0` and a capture date older than the horizon; the manual
+  **Delete verified copies** button has no retention condition.
 - Android 11+ always shows one system dialog; declining it changes nothing (the ledger keeps the items).
 - Files deleted outside the app leave stale ledger entries — harmless (the keys never match again).
 

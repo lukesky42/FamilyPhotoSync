@@ -5,17 +5,54 @@ using FamilyPhotoSync.Core.Services;
 using FamilyPhotoSync.Server.Api;
 using FamilyPhotoSync.Server.Infrastructure;
 using FamilyPhotoSync.Server.Workers;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Host.UseWindowsService(options => options.ServiceName = "FamilyPhotoSync");
 
 builder.Services.AddSingleton(AppPaths.Resolve);
-builder.Services.AddRazorPages();
+builder.Services.AddSingleton<IArchiveBrowser, ArchiveBrowser>();
+builder.Services.AddSingleton<IThumbnailService, ThumbnailService>();
+
+builder.Services.AddRazorPages(options =>
+{
+    // Public pages: the login form itself, the error page and the read-only gallery.
+    options.Conventions.AllowAnonymousToPage("/Login");
+    options.Conventions.AllowAnonymousToPage("/Error");
+    options.Conventions.AllowAnonymousToFolder("/Gallery");
+});
+
+builder.Services
+    .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.LoginPath = "/Login";
+        options.LogoutPath = "/Login";
+        options.AccessDeniedPath = "/Login";
+        options.Cookie.Name = "FamilyPhotoSync.Admin";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.ExpireTimeSpan = TimeSpan.FromDays(7);
+        options.SlidingExpiration = true;
+    });
+
+// Everything gets the requirement, but it only fails when AdminAuth is configured and the
+// caller is anonymous. Resolved at request time so configuration/test overrides are honoured.
+builder.Services.AddSingleton<IAuthorizationHandler, AdminAuthHandler>();
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new AuthorizationPolicyBuilder()
+        .AddRequirements(new AdminAuthRequirement())
+        .Build();
+});
+
 builder.Services.AddFamilyPhotoSyncCore(builder.Configuration);
 
 builder.Services.AddDbContext<FamilyPhotoSyncDbContext>((services, options) =>
@@ -70,8 +107,13 @@ if (!app.Environment.IsDevelopment())
 
 app.UseStaticFiles();
 app.UseRouting();
+
+app.UseAuthentication();
+app.UseAuthorization();
+
 app.MapRazorPages();
 app.MapSyncApi();
+app.MapGalleryApi();
 app.MapGet("/healthz", (NasStatusState state) =>
 {
     var snapshot = state.Current;
@@ -80,7 +122,27 @@ app.MapGet("/healthz", (NasStatusState state) =>
         : Results.Json(
             new { status = "degraded", nas = snapshot.ShareRoot, error = snapshot.Error, checkedAtUtc = snapshot.CheckedAtUtc },
             statusCode: StatusCodes.Status503ServiceUnavailable);
-});
+})
+.AllowAnonymous();
+
+var resolvedAdminAuth = app.Services.GetRequiredService<IOptions<AdminAuthOptions>>().Value;
+if (resolvedAdminAuth.IsConfigured)
+{
+    if (resolvedAdminAuth.UsesDefaultPassword)
+    {
+        app.Logger.LogWarning(
+            "AdminAuth:Password is still the default value. Change it in appsettings.json — the Web Admin UI is protected by a well-known password.");
+    }
+    else
+    {
+        app.Logger.LogInformation("Web Admin UI protected by AdminAuth user {User}.", resolvedAdminAuth.Username);
+    }
+}
+else
+{
+    app.Logger.LogWarning(
+        "AdminAuth is not configured: the Web Admin UI is open to anyone who can reach this port. Set AdminAuth:Username and AdminAuth:Password.");
+}
 
 app.Run();
 
