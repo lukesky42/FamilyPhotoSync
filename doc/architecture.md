@@ -189,8 +189,10 @@ flowchart LR
   target folder), and resolves every request back through a containment check: no `..`, `:`, dot
   directories, symlink escapes or non-media extensions.
 - Thumbnails are rendered with SkiaSharp and cached on **local** disk, keyed by
-  `(path, size, last-write)`; the NAS is only read when the cache misses. HEIC/RAW return `415` and the
-  UI shows a placeholder instead.
+  `(path, size, last-write)`; the NAS is only read when the cache misses. The decoder asks the codec
+  which downscaled sizes it supports (`SKCodec.GetScaledDimensions` — JPEG: 1/2, 1/4, …) and only then
+  resizes to 480 px, because Skia refuses arbitrary target sizes. HEIC/RAW return `415` and the UI shows
+  a placeholder instead.
 - Downloads stream from the NAS with range support, so the browser can seek inside videos without
   copying the file to the server disk.
 

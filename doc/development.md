@@ -57,7 +57,7 @@ cd android
 Quality gates expected before a change is done:
 
 - `dotnet build` → 0 warnings, 0 errors.
-- `dotnet test` → all green (74 tests today).
+- `dotnet test` → all green (76 tests today).
 - `:app:assembleDebug` succeeds, `:app:testDebugUnitTest` green (38 tests), `:app:lintDebug` **0 errors**
   (dependency-version notices are acceptable).
 
@@ -75,7 +75,7 @@ registration or a Razor Page that throws will fail the suite:
 | `SyncApiTests` | auth, heartbeat, verify, policy schedule payload, 400/503 paths, `/healthz`, dashboard render |
 | `ChunkedUploadTests` | uploads without a `Content-Length` (the Android stale-size fallback) are stored intact, and a bad hash is still rejected |
 | `AdminPagesTests` | settings persistence (encrypted, masked), mapping CRUD validation |
-| `GalleryAndAuthTests` | admin redirect + login/logout, gallery month index, month page, thumbnails, download, gallery path traversal |
+| `GalleryAndAuthTests` | admin redirect + login/logout, gallery month index, month page, thumbnails (including a phone-sized JPEG that must be downscaled and an EXIF-orientation portrait), download, gallery path traversal |
 | android `OnboardingPayloadTest`, `SchedulingTest`, `SyncLogTest`, `TransferErrorsTest` | QR payload contract, config round-trip, `SchedulePlanner` daily/weekly arithmetic, ledger keys, upload-log capping/merging, stale `Content-Length` detection |
 
 When you add behaviour, add a focused test in the closest existing file; prefer the real pipeline over

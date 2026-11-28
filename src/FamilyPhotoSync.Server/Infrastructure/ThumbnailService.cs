@@ -82,6 +82,8 @@ public sealed class ThumbnailService(
             using var codec = SKCodec.Create(fullPath);
             if (codec is null)
             {
+                // HEIC/RAW and corrupt files land here: nothing a browser could show either.
+                logger.LogDebug("No image codec for {Path}.", fullPath);
                 return null;
             }
 
@@ -91,18 +93,23 @@ public sealed class ThumbnailService(
                 return null;
             }
 
-            var scale = Math.Min((float)MaxDimension / source.Width, (float)MaxDimension / source.Height);
-            var width = scale >= 1f ? source.Width : Math.Max(1, (int)(source.Width * scale));
-            var height = scale >= 1f ? source.Height : Math.Max(1, (int)(source.Height * scale));
-
-            var targetInfo = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
-            using var bitmap = SKBitmap.Decode(codec, targetInfo);
+            using var bitmap = Decode(codec, source);
             if (bitmap is null)
+            {
+                logger.LogWarning(
+                    "The preview of {Path} ({Width}x{Height}) could not be decoded.",
+                    fullPath,
+                    source.Width,
+                    source.Height);
+                return null;
+            }
+
+            using var oriented = ResizeOriented(bitmap, codec.EncodedOrigin, MaxDimension);
+            if (oriented is null)
             {
                 return null;
             }
 
-            using var oriented = ApplyOrigin(bitmap, codec.EncodedOrigin);
             using var image = SKImage.FromBitmap(oriented);
             using var data = image.Encode(SKEncodedImageFormat.Jpeg, JpegQuality);
 
@@ -116,20 +123,60 @@ public sealed class ThumbnailService(
         }
     }
 
-    /// <summary>Honours the EXIF orientation so portrait photos are not shown sideways.</summary>
-    private static SKBitmap ApplyOrigin(SKBitmap source, SKEncodedOrigin origin)
+    /// <summary>
+    /// Decodes at a size the codec supports. Skia only accepts dimensions reachable from
+    /// <see cref="SKCodec.GetScaledDimensions"/> — asking for an arbitrary size makes
+    /// <see cref="SKBitmap.Decode(SKCodec, SKImageInfo)"/> return <c>null</c> (which used to turn
+    /// every phone photo into a 415). Large codecs are decoded as "1/2, 1/4, …" and resized after.
+    /// </summary>
+    private static SKBitmap? Decode(SKCodec codec, SKImageInfo source)
+    {
+        var longest = Math.Max(source.Width, source.Height);
+
+        if (longest > MaxDimension)
+        {
+            var scaled = codec.GetScaledDimensions((float)MaxDimension / longest);
+            if (scaled.Width > 0 && scaled.Height > 0)
+            {
+                var bitmap = SKBitmap.Decode(
+                    codec,
+                    new SKImageInfo(scaled.Width, scaled.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+                if (bitmap is not null)
+                {
+                    return bitmap;
+                }
+            }
+        }
+
+        // PNG/WebP/… report no useful scaled size; they are also small enough to decode whole.
+        return SKBitmap.Decode(codec);
+    }
+
+    /// <summary>Applies the EXIF orientation and scales the image down to fit <paramref name="maxDimension"/>.</summary>
+    private static SKBitmap? ResizeOriented(SKBitmap source, SKEncodedOrigin origin, int maxDimension)
     {
         var swap = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
             or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
 
-        var width = swap ? source.Height : source.Width;
-        var height = swap ? source.Width : source.Height;
+        var orientedWidth = swap ? source.Height : source.Width;
+        var orientedHeight = swap ? source.Width : source.Height;
+        if (orientedWidth <= 0 || orientedHeight <= 0)
+        {
+            return null;
+        }
+
+        var scale = Math.Min((float)maxDimension / orientedWidth, (float)maxDimension / orientedHeight);
+        scale = Math.Min(scale, 1f);
+
+        var width = Math.Max(1, (int)Math.Round(orientedWidth * scale));
+        var height = Math.Max(1, (int)Math.Round(orientedHeight * scale));
 
         var result = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
         using var canvas = new SKCanvas(result);
         canvas.Clear(SKColors.Black);
 
         canvas.Translate(width / 2f, height / 2f);
+        canvas.Scale(scale, scale);
 
         switch (origin)
         {
@@ -159,7 +206,7 @@ public sealed class ThumbnailService(
         }
 
         canvas.Translate(-source.Width / 2f, -source.Height / 2f);
-        canvas.DrawBitmap(source, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+        canvas.DrawBitmap(source, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         canvas.Flush();
 
         return result;

@@ -202,7 +202,8 @@ Automatic backups need **both** switches — this is the most common cause of "i
 | --- | --- | --- |
 | `/Gallery` lists no months | NAS not reachable, or `{root}/{yyyy}/{MM}` contains no media | Check `/healthz`; the gallery reads the share live |
 | Month folder empty although files exist | Files live in the old `{yyyy}/{MM}/{dd}` layout — the month page only lists first-level folders | Still listed under **All folders**; use `AssetStorage:DateFolderLayout = Month` going forward |
-| Tiles show *PREVIEW N/A* / `415` | SkiaSharp cannot decode HEIC/RAW | Use **Download original**; browsers rarely display HEIC either |
+| Tiles show *PREVIEW N/A* / `415` | SkiaSharp cannot decode the format (HEIC/RAW), or the file is corrupt | Use **Download original**; browsers rarely display HEIC either |
+| Every photo returns `415` (JPEG/PNG too) | The server build predates the scaled-decode fix: Skia only accepts dimensions reachable from `SKCodec.GetScaledDimensions`, so asking for an arbitrary size returned no bitmap | Update the server (`dotnet publish` + restart); nothing to change in the archive |
 | Thumbnails slow on first visit | Thumbnails are generated on demand and cached | Second visit is fast; the cache lives in `{DataDirectory}/thumbnails` |
 | `404` on a thumbnail or download | Path outside the archive, or the file was moved/renamed on the NAS | Refresh; the catalog row may be stale |
 | Gallery asks for the admin password | The `.AllowAnonymous()` on the gallery Pages/`GalleryApi` was removed | Revert it, or accept that the gallery is protected |

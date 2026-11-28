@@ -23,8 +23,7 @@ archive from any browser. See [PROJECT_SPEC.md](./PROJECT_SPEC.md).
 | Per-device target folder + schedule (daily/weekly, server side) | implemented |
 | Monthly archive layout `{YYYY}/{MM}` | implemented (default; `Day` layout still available) |
 | Admin UI (Razor Pages, `http://0.0.0.0:5080`) behind an application password | implemented |
-| Public gallery with thumbnails, preview and download | implemented |
-| Daily e-mail digest (MailKit) | implemented |
+| Public gallery with thumbnails, preview and download | implemented || Daily e-mail digest (MailKit) | implemented |
 | Kotlin Android client (`android/`, Compose + WorkManager) | implemented, APK builds, JVM tests + lint green |
 
 ## Layout
@@ -178,14 +177,14 @@ sdk.dir=C\:\\path\\to\\android-sdk
 ## Tests
 
 ```powershell
-dotnet test                                       # server + pipeline (74 tests)
+dotnet test                                       # server + pipeline (76 tests)
 cd android; .\gradlew.bat :app:testDebugUnitTest  # client JVM tests (38 tests)
 ```
 
 Server tests cover the storage pipeline (date routing in both layouts, per-device target folders, dedup,
 collision rename, hash mismatch, traversal hardening), UNC validation rules, the sync API (including the
-schedule payload), the admin pages through `WebApplicationFactory`, the admin login and the gallery
-(months, thumbnails, download, path traversal). Client tests cover onboarding payload parsing, config
+schedule payload and chunked uploads), the admin pages through `WebApplicationFactory`, the admin login
+and the gallery (months, downscaled + EXIF-oriented thumbnails, download, path traversal). Client tests cover onboarding payload parsing, config
 persistence, `SchedulePlanner` daily/weekly arithmetic, the upload log (merging, capping, copy dump) and
 ledger keys; `:app:lintDebug` runs clean (0 errors).
 

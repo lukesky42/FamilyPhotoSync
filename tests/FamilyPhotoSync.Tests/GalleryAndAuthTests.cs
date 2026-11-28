@@ -21,6 +21,11 @@ public sealed class GalleryFactory : FamilyPhotoSyncAppFactory
 {
     public const string RootFileName = "IMG_root.png";
     public const string DeviceFileName = "IMG_device.png";
+    public const string BigPhotoFileName = "IMG_big.jpg";
+    public const string RotatedPhotoFileName = "IMG_rotated.jpg";
+
+    /// <summary>Media files written to 2026/11 — the staging file and notes.txt must not be counted.</summary>
+    public const int NovemberFileCount = 4;
 
     // 1×1 PNG.
     private const string OnePixelPngBase64 =
@@ -33,6 +38,8 @@ public sealed class GalleryFactory : FamilyPhotoSyncAppFactory
         WriteFile(Path.Combine(root, "2026", "11", "LucaPhone", DeviceFileName));
         WriteFile(Path.Combine(root, "2026", "11", RootFileName));
         WriteFile(Path.Combine(root, "2026", "10", "LucaPhone", "IMG_october.png"));
+        WriteBigPhoto(Path.Combine(root, "2026", "11", "LucaPhone", BigPhotoFileName));
+        WriteRotatedPhoto(Path.Combine(root, "2026", "11", "LucaPhone", RotatedPhotoFileName));
         // Must never be served: staging area and non-media files.
         WriteFile(Path.Combine(root, ".staging", "half-written.png"));
         File.WriteAllText(Path.Combine(root, "2026", "11", "notes.txt"), "not media");
@@ -42,6 +49,70 @@ public sealed class GalleryFactory : FamilyPhotoSyncAppFactory
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, Convert.FromBase64String(OnePixelPngBase64));
+    }
+
+    /// <summary>Phone-sized photo: the thumbnail path has to downscale it, not just copy it.</summary>
+    private static void WriteBigPhoto(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+        using var bitmap = new SkiaSharp.SKBitmap(new SkiaSharp.SKImageInfo(4032, 3024));
+        using (var canvas = new SkiaSharp.SKCanvas(bitmap))
+        {
+            canvas.Clear(new SkiaSharp.SKColor(30, 90, 160));
+            using var paint = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(220, 40, 40) };
+            canvas.DrawCircle(2016, 1512, 900, paint);
+        }
+
+        using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 85);
+        File.WriteAllBytes(path, data.ToArray());
+    }
+
+    /// <summary>
+    /// Landscape pixels tagged EXIF orientation 6 ("rotate 90° CW"), like a phone photo taken in
+    /// portrait: the thumbnail has to come out portrait, not sideways.
+    /// </summary>
+    private static void WriteRotatedPhoto(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+        using var bitmap = new SkiaSharp.SKBitmap(new SkiaSharp.SKImageInfo(800, 400));
+        using (var canvas = new SkiaSharp.SKCanvas(bitmap))
+        {
+            canvas.Clear(new SkiaSharp.SKColor(20, 130, 60));
+        }
+
+        using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 85);
+
+        File.WriteAllBytes(path, WithOrientation(data.ToArray(), orientation: 6));
+    }
+
+    private static byte[] WithOrientation(byte[] jpeg, ushort orientation)
+    {
+        // Minimal big-endian TIFF block with a single IFD0 entry (Orientation) inside an EXIF APP1.
+        var tiff = new byte[8 + 2 + 12 + 4];
+        tiff[0] = (byte)'M';
+        tiff[1] = (byte)'M';
+        tiff[3] = 0x2A;
+        tiff[7] = 8;
+        tiff[9] = 1;
+        tiff[10] = 0x01;
+        tiff[11] = 0x12;
+        tiff[13] = 3;
+        tiff[17] = 1;
+        tiff[18] = (byte)(orientation >> 8);
+        tiff[19] = (byte)(orientation & 0xFF);
+
+        var payload = new byte[6 + tiff.Length];
+        "Exif\0\0"u8.CopyTo(payload);
+        tiff.CopyTo(payload, 6);
+
+        var length = payload.Length + 2;
+        var header = new byte[] { 0xFF, 0xE1, (byte)(length >> 8), (byte)(length & 0xFF) };
+
+        return [.. jpeg[..2], .. header, .. payload, .. jpeg[2..]];
     }
 }
 
@@ -149,7 +220,7 @@ public sealed class GalleryTests : IClassFixture<GalleryFactory>
         Assert.True(november < october, "Newer months must come first.");
 
         // The dot-directory and the .txt file are not media and must not be counted.
-        Assert.Contains("2 file(s)", page);
+        Assert.Contains($"{GalleryFactory.NovemberFileCount} file(s)", page);
     }
 
     [Fact]
@@ -185,6 +256,39 @@ public sealed class GalleryTests : IClassFixture<GalleryFactory>
         var cacheDirectory = Path.Combine(_factory.ArchiveRoot!, "..", "db", "thumbnails");
         Assert.True(Directory.Exists(cacheDirectory), "Thumbnails must be cached on local storage.");
         Assert.NotEmpty(Directory.GetFiles(cacheDirectory, "*.jpg"));
+    }
+
+    [Fact]
+    public async Task A_phone_sized_photo_is_downscaled_into_a_jpeg_thumbnail()
+    {
+        var response = await _client.GetAsync($"/gallery/thumb?path=2026/11/LucaPhone/{GalleryFactory.BigPhotoFileName}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("image/jpeg", response.Content.Headers.ContentType?.MediaType);
+
+        // A 480 px thumbnail of a 4032×3024 photo must be small, not the original re-encoded.
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        Assert.True(bytes.Length is > 500 and < 200_000, $"Unexpected thumbnail size: {bytes.Length}.");
+
+        using var codec = SkiaSharp.SKCodec.Create(new MemoryStream(bytes));
+        Assert.NotNull(codec);
+        Assert.Equal(480, Math.Max(codec!.Info.Width, codec.Info.Height));
+        Assert.Equal(360, Math.Min(codec.Info.Width, codec.Info.Height));
+    }
+
+    [Fact]
+    public async Task Exif_orientation_is_applied_to_the_thumbnail()
+    {
+        // 800×400 pixels tagged "rotate 90° CW" → the preview must be 240×480 portrait.
+        var response = await _client.GetAsync($"/gallery/thumb?path=2026/11/LucaPhone/{GalleryFactory.RotatedPhotoFileName}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        using var codec = SkiaSharp.SKCodec.Create(new MemoryStream(bytes));
+        Assert.NotNull(codec);
+        Assert.Equal(240, codec!.Info.Width);
+        Assert.Equal(480, codec.Info.Height);
     }
 
     [Fact]
