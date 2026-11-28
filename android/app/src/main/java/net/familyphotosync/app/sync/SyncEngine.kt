@@ -197,10 +197,10 @@ class SyncEngine(
                 summary = summary,
                 deletableItems = deletableItems(allItems, retentionDays),
             )
-        } catch (ex: ApiException) {
-            return fail(ex.message ?: "Server rejected the request.")
+        } catch (ex: kotlinx.coroutines.CancellationException) {
+            throw ex
         } catch (ex: Exception) {
-            return fail(ex.message ?: "Backup failed.")
+            return fail(FailureMessages.describe(ex))
         }
     }
 

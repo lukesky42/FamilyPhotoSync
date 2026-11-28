@@ -213,3 +213,4 @@ reachable **from the phone** — a `localhost` URL in `Server:PublicBaseUrl` wou
 | No background *continuous* upload | Daily batch by design (battery); use **Queue** for extra passes |
 | Deletion needs a tap | Android platform restriction (see above) |
 | Token is recoverable from the QR | Needed for re-onboarding; rotate it if a phone is lost ([security.md](./security.md)) |
+| Traffic to the LAN server is plain HTTP | `res/xml/network_security_config.xml` permits cleartext (Android 9+ blocks it by default); an `https://` server address works unchanged because system CAs stay trusted. Builds before this fix fail with *CLEARTEXT communication … not permitted by network security policy* |

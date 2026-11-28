@@ -119,6 +119,7 @@ only when the file is ingested again — delete it manually or clear the lock).
 | `401` / *The device token was rejected. Re-scan the onboarding QR code.* | Token rotated, device disabled or deleted | **Show QR** again, or re-enable the device |
 | *Photo and video access is required before a backup can run.* | Permission revoked | Dashboard → **Grant access** (Android 14: also allow "selected photos" only if you accept partial backups) |
 | Upload returns `422` | File changed between hashing and upload (rare), or a proxy altered the body | Retry; check storage health |
+| *CLEARTEXT communication to … not permitted by network security policy* | Android 9+ blocks plain HTTP; the installed APK predates the network-security-config fix | Install the current APK (`android/app/src/main/res/xml/network_security_config.xml` permits cleartext for the LAN server) |
 | Upload returns `503` | Server cannot write to the NAS | Fix the NAS first; the phone keeps the file |
 | Upload returns `413` | File larger than `MaxUploadBytes` | Raise the limit (needs a restart) or record shorter clips |
 | *Backup finished: 0 uploaded, 0 already archived, N failed* | Per-file failures | Server **Activity** filter `Level=Error`, category `Android` |

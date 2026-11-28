@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The household server speaks plain HTTP on the LAN (the URL is entered at onboarding time, and a
+    self-hosted .NET service behind a reverse proxy can also be reached over https). Android 9+
+    blocks cleartext by default, which surfaces as
+    "CLEARTEXT communication to <host> not permitted by network security policy".
+    Cleartext is therefore permitted here; system certificates remain trusted so an https:// server
+    address keeps working unchanged.
+-->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <!-- Deliberate: the household server is plain HTTP on the LAN. A reverse proxy can still serve https. -->
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
