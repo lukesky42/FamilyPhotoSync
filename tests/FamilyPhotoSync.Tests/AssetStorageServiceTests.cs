@@ -1,0 +1,192 @@
+using System.Security.Cryptography;
+using System.Text;
+using FamilyPhotoSync.Core.Data;
+using FamilyPhotoSync.Core.Storage;
+using Microsoft.EntityFrameworkCore;
+
+namespace FamilyPhotoSync.Tests;
+
+public sealed class AssetStorageServiceTests
+{
+    private static readonly DateTime FallbackDate = new(2026, 11, 28, 14, 32, 10, DateTimeKind.Unspecified);
+
+    [Fact]
+    public async Task Stores_file_under_capture_date_and_label()
+    {
+        using var env = TestEnvironment.Create();
+
+        var result = await env.Storage.IngestAsync(new IngestRequest
+        {
+            Content = env.Content("holiday-photo"),
+            SourceLabel = "LucaPhone",
+            TargetNasRoot = env.NasRoot,
+            FileName = "20261128_143210.jpg",
+            CapturedDateFallback = FallbackDate,
+            Origin = IngestOrigin.AndroidUpload
+        });
+
+        Assert.Equal(IngestStatus.Stored, result.Status);
+        Assert.Equal("2026/11/28/LucaPhone/20261128_143210.jpg", result.RelativePath);
+        Assert.True(File.Exists(Path.Combine(env.NasRoot, "2026", "11", "28", "LucaPhone", "20261128_143210.jpg")));
+
+        using var db = env.CreateDbContext();
+        var asset = await db.SyncedAssets.SingleAsync();
+        Assert.Equal("LucaPhone", asset.SourceLabel);
+        Assert.Equal(MediaKind.Photo, asset.MediaKind);
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("holiday-photo"))), asset.Sha256Hash);
+    }
+
+    [Fact]
+    public async Task Second_upload_of_same_bytes_is_a_duplicate()
+    {
+        using var env = TestEnvironment.Create();
+
+        IngestRequest NewRequest() => new()
+        {
+            Content = env.Content("same-bytes"),
+            SourceLabel = "LucaPhone",
+            TargetNasRoot = env.NasRoot,
+            FileName = "IMG_0001.jpg",
+            CapturedDateFallback = FallbackDate
+        };
+
+        var first = await env.Storage.IngestAsync(NewRequest());
+        var second = await env.Storage.IngestAsync(NewRequest());
+
+        Assert.Equal(IngestStatus.Stored, first.Status);
+        Assert.Equal(IngestStatus.Duplicate, second.Status);
+        Assert.Equal(first.RelativePath, second.RelativePath);
+
+        using var db = env.CreateDbContext();
+        Assert.Equal(1, await db.SyncedAssets.CountAsync());
+    }
+
+    [Fact]
+    public async Task Different_content_with_same_name_is_renamed_with_short_hash()
+    {
+        using var env = TestEnvironment.Create();
+
+        var first = await env.Storage.IngestAsync(new IngestRequest
+        {
+            Content = env.Content("original"),
+            SourceLabel = "LucaPhone",
+            TargetNasRoot = env.NasRoot,
+            FileName = "IMG_0002.jpg",
+            CapturedDateFallback = FallbackDate
+        });
+
+        var second = await env.Storage.IngestAsync(new IngestRequest
+        {
+            Content = env.Content("different"),
+            SourceLabel = "LucaPhone",
+            TargetNasRoot = env.NasRoot,
+            FileName = "IMG_0002.jpg",
+            CapturedDateFallback = FallbackDate
+        });
+
+        Assert.Equal(IngestStatus.Stored, second.Status);
+        Assert.True(second.RenamedForCollision);
+        Assert.Equal($"IMG_0002_{second.Sha256![..6]}.jpg", second.StoredFileName);
+        Assert.NotEqual(first.RelativePath, second.RelativePath);
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(env.NasRoot, "2026", "11", "28", "LucaPhone")).Length);
+    }
+
+    [Fact]
+    public async Task Hash_mismatch_rejects_the_upload_and_leaves_no_staging_file()
+    {
+        using var env = TestEnvironment.Create();
+
+        var result = await env.Storage.IngestAsync(new IngestRequest
+        {
+            Content = env.Content("tampered"),
+            SourceLabel = "LucaPhone",
+            TargetNasRoot = env.NasRoot,
+            FileName = "IMG_0003.jpg",
+            ExpectedSha256 = new string('a', 64),
+            CapturedDateFallback = FallbackDate
+        });
+
+        Assert.Equal(IngestStatus.HashMismatch, result.Status);
+        Assert.Empty(Directory.GetFiles(Path.Combine(env.NasRoot, ".staging")));
+
+        using var db = env.CreateDbContext();
+        Assert.Equal(0, await db.SyncedAssets.CountAsync());
+    }
+
+    [Fact]
+    public async Task Accepts_upload_when_expected_hash_matches()
+    {
+        using var env = TestEnvironment.Create();
+        var bytes = Encoding.UTF8.GetBytes("verified-bytes");
+
+        var result = await env.Storage.IngestAsync(new IngestRequest
+        {
+            Content = new MemoryStream(bytes),
+            SourceLabel = "Realme-1",
+            TargetNasRoot = env.NasRoot,
+            FileName = "clip.mp4",
+            ExpectedSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            CapturedDateFallback = FallbackDate
+        });
+
+        Assert.Equal(IngestStatus.Stored, result.Status);
+
+        using var db = env.CreateDbContext();
+        var asset = await db.SyncedAssets.SingleAsync();
+        Assert.Equal(MediaKind.Video, asset.MediaKind);
+    }
+
+    [Fact]
+    public async Task Path_traversal_in_file_name_is_neutralised()
+    {
+        using var env = TestEnvironment.Create();
+
+        var result = await env.Storage.IngestAsync(new IngestRequest
+        {
+            Content = env.Content("traversal"),
+            SourceLabel = "LucaPhone",
+            TargetNasRoot = env.NasRoot,
+            FileName = "..\\..\\evil.jpg",
+            CapturedDateFallback = FallbackDate
+        });
+
+        Assert.Equal(IngestStatus.Stored, result.Status);
+        Assert.Equal("2026/11/28/LucaPhone/evil.jpg", result.RelativePath);
+        Assert.False(File.Exists(Path.Combine(env.NasRoot, "evil.jpg")));
+    }
+
+    [Fact]
+    public async Task Mapped_drive_target_is_rejected()
+    {
+        using var env = TestEnvironment.Create(allowLocalPaths: false);
+
+        var result = await env.Storage.IngestAsync(new IngestRequest
+        {
+            Content = env.Content("mapped"),
+            SourceLabel = "LucaPhone",
+            TargetNasRoot = @"Z:\FamilyPhotos",
+            FileName = "IMG_0004.jpg"
+        });
+
+        Assert.Equal(IngestStatus.InvalidRequest, result.Status);
+        Assert.Contains("UNC", result.Message);
+    }
+
+    [Fact]
+    public async Task Label_is_sanitised_for_invalid_path_characters()
+    {
+        using var env = TestEnvironment.Create();
+
+        var result = await env.Storage.IngestAsync(new IngestRequest
+        {
+            Content = env.Content("label"),
+            SourceLabel = "Luca/Phone",
+            TargetNasRoot = env.NasRoot,
+            FileName = "IMG_0005.jpg",
+            CapturedDateFallback = FallbackDate
+        });
+
+        Assert.Equal(IngestStatus.Stored, result.Status);
+        Assert.Equal("2026/11/28/Luca_Phone/IMG_0005.jpg", result.RelativePath);
+    }
+}

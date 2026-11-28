@@ -1,0 +1,34 @@
+## .NET build output
+bin/
+obj/
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+.vs/
+
+## Local runtime data (catalog, Data Protection keys, staged media)
+data/
+*.db
+*.db-shm
+*.db-wal
+design-time.db*
+
+## Test artifacts
+TestResults/
+coverage*.xml
+
+## Android (Gradle) build output and machine-specific SDK path
+android/build/
+android/app/build/
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/.idea/
+*.iml
+*.apk
+*.aab
+
+## OS noise
+.DS_Store
+Thumbs.db

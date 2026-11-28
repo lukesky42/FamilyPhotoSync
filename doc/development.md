@@ -1,0 +1,179 @@
+# Development
+
+## Repository layout
+
+```
+PROJECT_SPEC.md                 original specification (source of truth for behaviour)
+README.md                       overview + quick start
+doc/                            this documentation set
+FamilyPhotoSync.slnx            solution (src + tests)
+.config/dotnet-tools.json       pinned dotnet-ef
+src/FamilyPhotoSync.Core/       domain + IO, no ASP.NET Core dependency except Data Protection
+  Data/                         EF Core entities, DbContext, migrations, design-time factory
+  Email/                        MailKit sender
+  Options/                      strongly typed configuration
+  Security/                     IDataProtector wrapper, secret masking
+  Services/                     staging runner, digest, settings, activity log, devices, NAS monitor
+  Smb/                          ISmbSessionManager (+ Windows and mounted-share implementations)
+  Storage/                      path rules, EXIF dates, atomic writer
+src/FamilyPhotoSync.Server/     ASP.NET Core host
+  Api/                          SyncApi (Android endpoints)
+  Infrastructure/               AppPaths, DisplayFormat
+  Pages/                        Razor Pages (Dashboard, Assets, Mappings, Devices, Activity, Settings)
+  Workers/                      staging, NAS health, digest
+  wwwroot/css/site.css          UI styles (no JS framework)
+tests/FamilyPhotoSync.Tests/    xUnit (pipeline, path rules, API + admin pages)
+android/                        Kotlin app (Gradle project)
+  app/src/main/java/net/familyphotosync/app/
+    data/  net/  media/  sync/  work/  ui/
+  app/src/test/                 JVM unit tests
+```
+
+## Prerequisites
+
+| Tool | Version used | Notes |
+| --- | --- | --- |
+| .NET SDK | 10.0.404 | `dotnet --version` |
+| JDK | 17 (Temurin 17.0.21) | Gradle/AGP require 17; JDK 8 does not work |
+| Android SDK | platform 35, build-tools 35.0.0 | `android/local.properties` → `sdk.dir=…` |
+| Gradle | wrapper 8.14 | `.\gradlew.bat`, no installation needed |
+| Node/Python | not required | |
+
+Optional for local runs: a NAS or a plain folder (Development allows non-UNC targets).
+
+## Build and test
+
+```powershell
+# server
+dotnet build FamilyPhotoSync.slnx
+dotnet test
+
+# android
+cd android
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+```
+
+Quality gates expected before a change is done:
+
+- `dotnet build` → 0 warnings, 0 errors.
+- `dotnet test` → all green (44 tests today).
+- `:app:assembleDebug` succeeds, `:app:testDebugUnitTest` green, `:app:lintDebug` **0 errors**
+  (dependency-version notices are acceptable).
+
+### Why the test fixture matters
+
+[`TestEnvironment`](../tests/FamilyPhotoSync.Tests/TestEnvironment.cs) and
+[`FamilyPhotoSyncAppFactory`](../tests/FamilyPhotoSync.Tests/SyncApiTests.cs) run the **real
+migrations** against SQLite and host the real `Program`. A broken migration, a missing DI
+registration or a Razor Page that throws will fail the suite:
+
+| Test file | Covers |
+| --- | --- |
+| `AssetStorageServiceTests` | date routing, dedup, collision rename, hash mismatch, traversal, label sanitising, mapped-drive rejection |
+| `NasPathTests` | UNC validation, containment, extension/kind classification |
+| `SyncApiTests` | auth, heartbeat, verify, 400/503 paths, `/healthz`, dashboard render |
+| `AdminPagesTests` | settings persistence (encrypted, masked), mapping CRUD validation |
+| android `OnboardingPayloadTest`, `SchedulingTest` | QR payload contract, config round-trip, schedule computation, ledger keys |
+
+When you add behaviour, add a focused test in the closest existing file; prefer the real pipeline over
+mocks.
+
+## Common tasks
+
+### Add a configuration option
+
+1. Add the property to the matching class in [`Options/`](../src/FamilyPhotoSync.Core/Options).
+2. Register it (`AddFamilyPhotoSyncCore` already binds the known sections).
+3. Document it in [configuration.md](./configuration.md) and add a default to
+   [`appsettings.json`](../src/FamilyPhotoSync.Server/appsettings.json).
+
+Use `IOptionsMonitor<T>` (not `IOptions<T>`) if the value should change without a restart.
+
+### Add a database column
+
+```powershell
+dotnet tool restore
+# edit the entity in Data/Entities.cs, then:
+dotnet dotnet-ef migrations add AddMyColumn --project src\FamilyPhotoSync.Core --startup-project src\FamilyPhotoSync.Core --output-dir Data\Migrations
+dotnet test      # the fixture applies the migration to a fresh database
+```
+
+Update [database.md](./database.md) and, if the column affects ordering or lookups, the indexes in
+`FamilyPhotoSyncDbContext.OnModelCreating`.
+
+### Add an Android API endpoint
+
+1. Add a `group.MapPost/MapGet` call in [`SyncApi.MapSyncApi`](../src/FamilyPhotoSync.Server/Api/SyncApi.cs).
+2. Authenticate with `IAndroidDeviceService.AuthenticateAsync(context.Request.Headers[SyncApi.DeviceTokenHeader])`.
+3. Resolve the `DbContext` through DI (it is scoped per request).
+4. Return `Results.*`; keep secrets out of payloads.
+5. Add an integration test in `SyncApiTests` and document it in [server-api.md](./server-api.md).
+
+### Add a Web Admin page
+
+1. Create `Pages/<Area>/Index.cshtml` + `Index.cshtml.cs` (see `Pages/Mappings` for a list/edit pair).
+2. Inject the service/`DbContext` through the page constructor.
+3. Add POST handlers with `asp-page-handler`; antiforgery is automatic.
+4. Put secrets behind the existing settings providers — never render a decrypted value.
+5. Link it in [`_Layout.cshtml`](../src/FamilyPhotoSync.Server/Pages/Shared/_Layout.cshtml) and add a
+   page test where it writes data.
+
+### Change storage behaviour
+
+[`AssetStorageService`](../src/FamilyPhotoSync.Core/Storage/AssetStorageService.cs) is intentionally a
+single class with a single lock:
+
+- keep the `.tmp` write + hash + dedup + move inside the lock;
+- always delete the temp file on every failure path;
+- keep the `IngestResult` contract (status + paths) so both pipelines and the API stay in sync;
+- add a case to `AssetStorageServiceTests` and update [storage-pipeline.md](./storage-pipeline.md).
+
+### Change the Android client
+
+- UI lives in `ui/` (Compose), business rules in `sync/SyncEngine.kt`, HTTP in `net/SyncApiClient.kt`.
+- Keep pure logic (keys, dates, payloads, schedules) out of Android classes so it stays unit-testable —
+  that is why `MediaIdentity` exists as a plain object.
+- `:app:lintDebug` fails the build on errors; `MissingPermission`, `SpecifyForegroundServiceType` and
+  experimental-API opt-ins have all bitten this project before.
+
+## Conventions
+
+- C#: file-scoped namespaces, nullable enabled, `required`/records for contracts, async all the way,
+  cancellable everywhere (`CancellationToken` last parameter).
+- Services are singletons; anything that needs a `DbContext` creates a scope via
+  `IServiceScopeFactory` (see `ActivityLog`).
+- Never log or return secrets; use `SecretMask.Masked` for display.
+- Kotlin: no wildcard imports of Android framework classes, `runCatching` only where a failure is
+  expected and handled, Compose state hoisted into `MainViewModel`.
+- Docs: user-facing behaviour goes in `doc/`; keep `README.md` short and link out.
+
+## Build troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| `Unsupported class file major version` / Gradle cannot find Java 17 | Set `JAVA_HOME` to a JDK 17 before running Gradle |
+| `SDK location not found` | Create `android/local.properties` with `sdk.dir=…` (escaped backslashes) |
+| `Unable to delete directory …\app\build` | A Gradle/Kotlin daemon holds files: `.\gradlew.bat --stop`, then delete |
+| Lint `MissingPermission` on notifications | Check `POST_NOTIFICATIONS` inline at the call site (lint does not follow helper methods) |
+| Lint `SpecifyForegroundServiceType` | Declare `androidx.work.impl.foreground.SystemForegroundService` with `foregroundServiceType="dataSync"` in the manifest |
+| Design-time DB appears in the repo | It is git-ignored; `dotnet dotnet-ef` recreates it on demand |
+
+## Known gaps
+
+| Gap | Notes |
+| --- | --- |
+| Linux + Android pipeline | The share root is always built as `\\Host\Share`; a Linux deployment can only serve the desktop pipeline. Add a configurable mount root to `SmbConnectionSettings.ShareRoot` to close this |
+| Web Admin UI auth | Deliberately absent ([security.md](./security.md#web-admin-ui)) |
+| Resumable uploads | Interrupted uploads restart from zero; OkHttp streams only |
+| Mapping containment | Targets are validated as UNC but not required to be under the configured share |
+| `IngestLog` growth | No built-in pruning ([operations.md](./operations.md#housekeeping)) |
+| Client-side photo browsing | Out of scope; the UI shows metadata only |
+
+## Release checklist
+
+1. `dotnet build` + `dotnet test` green; `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` green.
+2. New settings/migrations/endpoints documented in `doc/`.
+3. Version bump: `android/app/build.gradle.kts` (`versionCode`, `versionName`).
+4. `dotnet publish src\FamilyPhotoSync.Server -c Release -o <folder>`; tag the APK.
+5. Verify on a real phone: onboarding, upload, dedup re-run, cleanup dialog.
+6. Keep the previous publish folder for rollback ([operations.md](./operations.md#upgrade)).

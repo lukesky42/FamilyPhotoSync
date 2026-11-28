@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FamilyPhotoSync</string>
+    <string name="notification_channel_sync">Backup sync</string>
+    <string name="notification_channel_cleanup">Local cleanup</string>
+</resources>

@@ -1,0 +1,177 @@
+@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Dashboard";
+}
+
+<div class="page-head">
+    <div>
+        <h1>Dashboard</h1>
+        <p class="subtitle">Backup status for the Android pipeline and the desktop staging ingestor.</p>
+    </div>
+    <div class="actions">
+        <form method="post" asp-page-handler="CheckNas" class="inline">
+            <button type="submit" class="btn">Check NAS</button>
+        </form>
+        <form method="post" asp-page-handler="RunStaging" class="inline">
+            <button type="submit" class="btn btn-primary">Run staging pass now</button>
+        </form>
+    </div>
+</div>
+
+<div class="grid grid-3" style="margin-bottom: 1.25rem;">
+    <div class="stat">
+        <div class="label">NAS share</div>
+        <div class="status-line" style="margin-top: .35rem;">
+            <span class="dot @(Model.Nas.Connected ? "dot-ok" : "dot-error")"></span>
+            <strong>@(Model.Nas.Connected ? "Connected" : "Unavailable")</strong>
+        </div>
+        <div class="hint mono">@(string.IsNullOrEmpty(Model.Nas.ShareRoot) ? "not configured" : Model.Nas.ShareRoot)</div>
+        <div class="hint">Checked @DisplayFormat.FromUtc(Model.Nas.CheckedAtUtc)</div>
+        @if (!Model.Nas.Connected && !string.IsNullOrEmpty(Model.Nas.Error))
+        {
+            <div class="hint" style="color: var(--danger);">@Model.Nas.Error</div>
+        }
+    </div>
+    <div class="stat">
+        <div class="label">Catalog</div>
+        <div class="value">@Model.TotalAssets</div>
+        <div class="hint">@DisplayFormat.Bytes(Model.TotalBytes) archived in total</div>
+    </div>
+    <div class="stat">
+        <div class="label">Last 24 hours</div>
+        <div class="value">@Model.AssetsLast24Hours</div>
+        <div class="hint">@DisplayFormat.Bytes(Model.BytesLast24Hours) ingested</div>
+    </div>
+    <div class="stat">
+        <div class="label">Android devices</div>
+        <div class="value">@Model.EnabledDevices</div>
+        <div class="hint"><a asp-page="/Devices/Index">Manage devices &amp; QR onboarding</a></div>
+    </div>
+</div>
+
+<div class="grid grid-2">
+    <section class="card">
+        <h2>Staging mappings</h2>
+        @if (Model.Mappings.Count == 0)
+        {
+            <p class="empty">No staging mappings configured yet. <a asp-page="/Mappings/Index">Add one</a>.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Mapping</th>
+                            <th>Status</th>
+                            <th>Last run</th>
+                            <th>Ingested</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var mapping in Model.Mappings)
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@mapping.Name</strong><br />
+                                    <span class="mono">@mapping.TargetDeviceLabel</span>
+                                </td>
+                                <td>
+                                    @if (!mapping.IsEnabled)
+                                    {
+                                        <span class="badge">disabled</span>
+                                    }
+                                    else if (!string.IsNullOrEmpty(mapping.LastError))
+                                    {
+                                        <span class="badge badge-error">error</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge badge-ok">ok</span>
+                                    }
+                                </td>
+                                <td>@DisplayFormat.FromUtc(mapping.LastRunUtc)</td>
+                                <td>@mapping.TotalFilesIngested</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <section class="card">
+        <h2>Recent activity</h2>
+        @if (Model.RecentActivity.Count == 0)
+        {
+            <p class="empty">Nothing logged yet.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>When</th>
+                            <th>Level</th>
+                            <th>Message</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var entry in Model.RecentActivity)
+                        {
+                            <tr>
+                                <td style="white-space: nowrap;">@DisplayFormat.FromUtc(entry.TimestampUtc)</td>
+                                <td>
+                                    <span class="badge @(entry.Level == "Error" ? "badge-error" : entry.Level == "Warning" ? "badge-warn" : "badge-info")">@entry.Level</span>
+                                </td>
+                                <td>@entry.Message</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <p class="pager"><a asp-page="/Activity/Index">View full activity log →</a></p>
+        }
+    </section>
+</div>
+
+<section class="card">
+    <h2>Latest archived files</h2>
+    @if (Model.RecentAssets.Count == 0)
+    {
+        <p class="empty">No files archived yet.</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Synced</th>
+                        <th>Source</th>
+                        <th>File</th>
+                        <th>Kind</th>
+                        <th>Size</th>
+                        <th>Path</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var asset in Model.RecentAssets)
+                    {
+                        <tr>
+                            <td style="white-space: nowrap;">@DisplayFormat.FromUtc(asset.SyncedAtUtc)</td>
+                            <td>@asset.SourceLabel</td>
+                            <td>@asset.StoredFileName</td>
+                            <td><span class="badge">@asset.MediaKind</span></td>
+                            <td style="white-space: nowrap;">@DisplayFormat.Bytes(asset.SizeBytes)</td>
+                            <td class="mono">@asset.RelativePath</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="pager"><a asp-page="/Assets/Index">Browse all assets →</a></p>
+    }
+</section>

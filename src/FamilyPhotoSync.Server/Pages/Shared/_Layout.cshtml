@@ -1,0 +1,52 @@
+@using Microsoft.AspNetCore.Mvc.RazorPages
+@{
+    string NavClass(string page) =>
+        ViewContext.RouteData.Values["page"] is string current &&
+        current.StartsWith(page, StringComparison.OrdinalIgnoreCase)
+            ? "nav-link active"
+            : "nav-link";
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] · FamilyPhotoSync</title>
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <span class="brand-mark"></span>
+            <span>FamilyPhotoSync</span>
+        </div>
+        <nav class="nav">
+            <a class="@NavClass("/Index")" asp-page="/Index">Dashboard</a>
+            <a class="@NavClass("/Assets")" asp-page="/Assets/Index">Assets</a>
+            <a class="@NavClass("/Mappings")" asp-page="/Mappings/Index">Mappings</a>
+            <a class="@NavClass("/Devices")" asp-page="/Devices/Index">Devices</a>
+            <a class="@NavClass("/Activity")" asp-page="/Activity/Index">Activity</a>
+            <a class="@NavClass("/Settings")" asp-page="/Settings/Index">Settings</a>
+        </nav>
+    </header>
+
+    <main class="container">
+        @if (TempData["StatusMessage"] is string statusMessage)
+        {
+            <div class="alert alert-success">@statusMessage</div>
+        }
+        @if (TempData["ErrorMessage"] is string errorMessage)
+        {
+            <div class="alert alert-error">@errorMessage</div>
+        }
+
+        @RenderBody()
+    </main>
+
+    <footer class="footer">
+        FamilyPhotoSync · self-hosted local network photo and video backup
+    </footer>
+
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

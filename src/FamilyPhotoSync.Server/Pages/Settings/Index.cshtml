@@ -1,0 +1,212 @@
+@page
+@model SettingsIndexModel
+@{
+    ViewData["Title"] = "Settings";
+}
+
+<div class="page-head">
+    <div>
+        <h1>Settings</h1>
+        <p class="subtitle">Secrets are encrypted with ASP.NET Core Data Protection and never returned in clear text.</p>
+    </div>
+</div>
+
+<div class="grid grid-2">
+    <section class="card">
+        <h2>NAS SMB credentials</h2>
+        @if (Model.NasValidationError is not null)
+        {
+            <div class="alert alert-error">@Model.NasValidationError</div>
+        }
+        <p class="subtitle" style="margin-bottom: .9rem;">
+            Effective share: <span class="mono">@(string.IsNullOrEmpty(Model.ShareRoot) ? "not configured" : Model.ShareRoot)</span>
+            @if (Model.AllowNonUncTargets)
+            {
+                <span class="badge badge-warn">local paths allowed (development)</span>
+            }
+        </p>
+
+        <form method="post" asp-page-handler="SaveNas">
+            <div class="form-row">
+                <div class="field">
+                    <label asp-for="Nas.Host"></label>
+                    <input asp-for="Nas.Host" placeholder="192.168.1.50" />
+                    <span class="validation-error" asp-validation-for="Nas.Host"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Nas.ShareName"></label>
+                    <input asp-for="Nas.ShareName" placeholder="FamilyPhotos" />
+                    <span class="validation-error" asp-validation-for="Nas.ShareName"></span>
+                </div>
+            </div>
+
+            <div class="form-row">
+                <div class="field">
+                    <label asp-for="Nas.Domain"></label>
+                    <input asp-for="Nas.Domain" placeholder="WORKGROUP (optional)" />
+                </div>
+                <div class="field">
+                    <label asp-for="Nas.Username"></label>
+                    <input asp-for="Nas.Username" placeholder="photosync_svc" />
+                    <span class="validation-error" asp-validation-for="Nas.Username"></span>
+                </div>
+            </div>
+
+            <div class="form-row">
+                <div class="field">
+                    <label asp-for="Nas.NewPassword"></label>
+                    <input asp-for="Nas.NewPassword" type="password" autocomplete="new-password"
+                           placeholder="@(Model.NasHasPassword ? Model.MaskedSecret : "not set")" />
+                    <span class="help">Leave blank to keep the stored password.</span>
+                </div>
+                <div class="field">
+                    <label asp-for="Nas.HealthCheckIntervalMinutes"></label>
+                    <input asp-for="Nas.HealthCheckIntervalMinutes" type="number" min="1" max="1440" />
+                    <span class="validation-error" asp-validation-for="Nas.HealthCheckIntervalMinutes"></span>
+                </div>
+            </div>
+
+            <div class="checkbox">
+                <input asp-for="Nas.ReconnectOnFailure" />
+                <label asp-for="Nas.ReconnectOnFailure"></label>
+            </div>
+            <div class="checkbox">
+                <input asp-for="Nas.ClearPassword" />
+                <label asp-for="Nas.ClearPassword"></label>
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save NAS settings</button>
+                <button type="submit" class="btn" formaction="?handler=TestNas" formmethod="post">Test connection</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="card">
+        <h2>E-mail digest (SMTP)</h2>
+        <p class="subtitle" style="margin-bottom: .9rem;">
+            Daily report enabled: <strong>@(Model.Digest.Enabled ? "yes" : "no")</strong> (configure under <span class="mono">Digest</span> in appsettings.json),
+            sent at <strong>@Model.Digest.SendHourLocal:00</strong> local time.
+        </p>
+
+        <form method="post" asp-page-handler="SaveSmtp">
+            <div class="form-row">
+                <div class="field">
+                    <label asp-for="Smtp.Host"></label>
+                    <input asp-for="Smtp.Host" placeholder="smtp.example.com" />
+                </div>
+                <div class="field">
+                    <label asp-for="Smtp.Port"></label>
+                    <input asp-for="Smtp.Port" type="number" min="1" max="65535" />
+                    <span class="validation-error" asp-validation-for="Smtp.Port"></span>
+                </div>
+            </div>
+
+            <div class="checkbox">
+                <input asp-for="Smtp.UseStartTls" />
+                <label asp-for="Smtp.UseStartTls"></label>
+            </div>
+            <div class="checkbox">
+                <input asp-for="Smtp.UseSslOnConnect" />
+                <label asp-for="Smtp.UseSslOnConnect"></label>
+            </div>
+
+            <div class="form-row">
+                <div class="field">
+                    <label asp-for="Smtp.Username"></label>
+                    <input asp-for="Smtp.Username" />
+                </div>
+                <div class="field">
+                    <label asp-for="Smtp.NewPassword"></label>
+                    <input asp-for="Smtp.NewPassword" type="password" autocomplete="new-password"
+                           placeholder="@(Model.SmtpHasPassword ? Model.MaskedSecret : "not set")" />
+                    <span class="help">Leave blank to keep the stored password.</span>
+                </div>
+            </div>
+
+            <div class="form-row">
+                <div class="field">
+                    <label asp-for="Smtp.FromAddress"></label>
+                    <input asp-for="Smtp.FromAddress" placeholder="photosync@example.com" />
+                    <span class="validation-error" asp-validation-for="Smtp.FromAddress"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Smtp.FromDisplayName"></label>
+                    <input asp-for="Smtp.FromDisplayName" />
+                </div>
+            </div>
+
+            <div class="field">
+                <label asp-for="Smtp.ToAddresses"></label>
+                <input asp-for="Smtp.ToAddresses" placeholder="family@example.com; partner@example.com" />
+                <span class="help">Separate multiple recipients with ; or ,</span>
+            </div>
+
+            <div class="checkbox">
+                <input asp-for="Smtp.ClearPassword" />
+                <label asp-for="Smtp.ClearPassword"></label>
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save SMTP settings</button>
+                <button type="submit" class="btn" formaction="?handler=TestSmtp" formmethod="post">Send test e-mail</button>
+            </div>
+        </form>
+    </section>
+</div>
+
+<div class="grid grid-2">
+    <section class="card">
+        <h2>Desktop staging ingestor</h2>
+        <table>
+            <tbody>
+                <tr>
+                    <td>Polling interval</td>
+                    <td><strong>@Model.Staging.PollingIntervalSeconds s</strong></td>
+                </tr>
+                <tr>
+                    <td>File settle delay</td>
+                    <td><strong>@Model.Staging.FileSettleDelaySeconds s</strong></td>
+                </tr>
+                <tr>
+                    <td>Max files per pass</td>
+                    <td><strong>@(Model.Staging.MaxFilesPerPass == 0 ? "unlimited" : Model.Staging.MaxFilesPerPass.ToString())</strong></td>
+                </tr>
+                <tr>
+                    <td>Allowed extensions</td>
+                    <td class="mono">@string.Join(" ", Model.Staging.AllowedExtensions)</td>
+                </tr>
+            </tbody>
+        </table>
+        <p class="hint" style="margin-top: .75rem;">Edit <span class="mono">appsettings.json → StagingIngest</span> to change these values.</p>
+    </section>
+
+    <section class="card">
+        <h2>Android client policy</h2>
+        <table>
+            <tbody>
+                <tr>
+                    <td>Local retention</td>
+                    <td><strong>@Model.ClientPolicy.RetentionDays day(s)</strong> after server verification</td>
+                </tr>
+                <tr>
+                    <td>Preferred sync hour</td>
+                    <td><strong>@Model.ClientPolicy.PreferredSyncHour:00</strong></td>
+                </tr>
+                <tr>
+                    <td>Max upload size</td>
+                    <td><strong>@DisplayFormat.Bytes(Model.ClientPolicy.MaxUploadBytes)</strong></td>
+                </tr>
+                <tr>
+                    <td>SHA-256 header</td>
+                    <td><strong>@(Model.ClientPolicy.RequireSha256Header ? "required" : "optional")</strong></td>
+                </tr>
+                <tr>
+                    <td>Server URL for QR codes</td>
+                    <td class="mono">@(string.IsNullOrWhiteSpace(Model.Server.PublicBaseUrl) ? "derived from the request" : Model.Server.PublicBaseUrl)</td>
+                </tr>
+            </tbody>
+        </table>
+        <p class="hint" style="margin-top: .75rem;">Edit <span class="mono">appsettings.json → AndroidClientPolicy / Server</span> to change these values.</p>
+    </section>
+</div>

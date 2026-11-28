@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FamilyPhotoSync.Core/FamilyPhotoSync.Core.csproj" />
+    <Project Path="src/FamilyPhotoSync.Server/FamilyPhotoSync.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FamilyPhotoSync.Tests/FamilyPhotoSync.Tests.csproj" />
+  </Folder>
+</Solution>

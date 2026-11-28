@@ -1,0 +1,231 @@
+package net.familyphotosync.app.sync
+
+import android.content.Context
+import net.familyphotosync.app.data.ServerConfig
+import net.familyphotosync.app.data.SyncPreferences
+import net.familyphotosync.app.media.MediaItem
+import net.familyphotosync.app.media.MediaStoreScanner
+import net.familyphotosync.app.net.ApiException
+import net.familyphotosync.app.net.SyncApiClient
+import net.familyphotosync.app.work.SyncScheduler
+import java.time.Instant
+import java.time.LocalDateTime
+
+data class SyncProgress(
+    val phase: String,
+    val total: Int = 0,
+    val processed: Int = 0,
+    val uploaded: Int = 0,
+    val duplicated: Int = 0,
+    val failed: Int = 0,
+    val currentFile: String? = null,
+    val bytesDone: Long = 0,
+    val bytesTotal: Long = 0,
+) {
+    val fraction: Float
+        get() = when {
+            total <= 0 -> 0f
+            bytesTotal > 0 && processed == total - 1 -> (bytesDone.toFloat() / bytesTotal.toFloat()).coerceIn(0f, 1f)
+            else -> (processed.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        }
+}
+
+data class SyncOutcome(
+    val success: Boolean,
+    val scanned: Int = 0,
+    val uploaded: Int = 0,
+    val duplicated: Int = 0,
+    val failed: Int = 0,
+    val error: String? = null,
+    val summary: String = "",
+    val deletableItems: List<MediaItem> = emptyList(),
+)
+
+/**
+ * Runs one backup pass: policy -> scan -> hash/verify -> stream upload -> ledger (spec §1, §3.3).
+ *
+ * Local deletion is intentionally *not* performed here: on Android 11+ removing another app's
+ * media requires a user confirmation dialog, so the caller receives [SyncOutcome.deletableItems]
+ * and [net.familyphotosync.app.media.MediaDeleter] drives the consent-based batch delete.
+ */
+class SyncEngine(
+    private val context: Context,
+    private val api: SyncApiClient = SyncApiClient(),
+    private val prefs: SyncPreferences = SyncPreferences(context),
+) {
+    private val scanner = MediaStoreScanner(context.contentResolver)
+
+    suspend fun run(onProgress: (SyncProgress) -> Unit = {}): SyncOutcome {
+        val config = prefs.config
+            ?: return SyncOutcome(false, error = "This phone is not enrolled yet. Scan the QR code from the server.")
+
+        var retentionDays = config.retentionDays
+        var scanned = 0
+        var uploaded = 0
+        var duplicated = 0
+        var failed = 0
+
+        try {
+            onProgress(SyncProgress(phase = "Contacting ${config.serverUrl}"))
+            runCatching { api.heartbeat(config) }
+
+            val policy = api.fetchPolicy(config)
+            retentionDays = policy.retentionDays
+
+            if (policy.preferredSyncHour != config.preferredSyncHour) {
+                prefs.config = config.copy(preferredSyncHour = policy.preferredSyncHour)
+                SyncScheduler.schedule(context, policy.preferredSyncHour)
+            }
+
+            onProgress(SyncProgress(phase = "Scanning device media"))
+            val allItems = scanner.queryCandidates()
+            scanned = allItems.size
+
+            val known = prefs.verifiedKeys()
+            val pending = allItems.filterNot { it.ledgerKey in known }
+
+            if (pending.isEmpty()) {
+                prefs.lastError = null
+                val deletable = deletableItems(allItems, retentionDays)
+                return SyncOutcome(
+                    success = true,
+                    scanned = scanned,
+                    summary = if (scanned == 0) "No photos or videos on this device." else "Everything is already backed up.",
+                    deletableItems = deletable,
+                )
+            }
+
+            val totalBytes = pending.sumOf { it.sizeBytes }
+            var bytesDone = 0L
+            var processed = 0
+
+            for (item in pending) {
+                val progress = SyncProgress(
+                    phase = "Backing up",
+                    total = pending.size,
+                    processed = processed,
+                    uploaded = uploaded,
+                    duplicated = duplicated,
+                    failed = failed,
+                    currentFile = item.displayName,
+                    bytesDone = bytesDone,
+                    bytesTotal = totalBytes,
+                )
+                onProgress(progress)
+
+                try {
+                    val sha256 = api.computeSha256(context.contentResolver, item.uri)
+                    var reportedBytes = 0L
+                    var reportedAt = 0L
+
+                    val remote = runCatching { api.verifyRemote(config, sha256) }.getOrNull()
+                    if (remote?.exists == true) {
+                        prefs.markVerified(listOf(item.ledgerKey), System.currentTimeMillis())
+                        duplicated++
+                    } else {
+                        val response = api.upload(
+                            config = config,
+                            resolver = context.contentResolver,
+                            uri = item.uri,
+                            fileName = item.displayName,
+                            sizeBytes = item.sizeBytes,
+                            capturedAtLocal = item.captureDateLocal.format(SyncApiClient.CapturedAtFormat),
+                            sha256 = sha256,
+                            onProgress = { written ->
+                                // One notification update per 8 MB / 2 s keeps the foreground
+                                // notification cheap during multi-gigabyte video uploads.
+                                val now = System.currentTimeMillis()
+                                if (written - reportedBytes >= PROGRESS_STEP_BYTES || now - reportedAt >= PROGRESS_STEP_MS) {
+                                    reportedBytes = written
+                                    reportedAt = now
+                                    onProgress(progress.copy(bytesDone = bytesDone + written))
+                                }
+                            },
+                        )
+
+                        when (response.status) {
+                            "stored", "duplicate" -> {
+                                prefs.markVerified(listOf(item.ledgerKey), System.currentTimeMillis())
+                                if (response.status == "stored") uploaded++ else duplicated++
+                            }
+                            else -> failed++
+                        }
+                    }
+                } catch (ex: ApiException) {
+                    failed++
+                    if (ex.statusCode == 401) {
+                        // Token revoked/rotated: stop hammering the server.
+                        prefs.lastError = "The device token was rejected. Re-scan the onboarding QR code."
+                        throw ex
+                    }
+                } catch (ex: Exception) {
+                    failed++
+                }
+
+                processed++
+                bytesDone += item.sizeBytes
+                onProgress(
+                    SyncProgress(
+                        phase = "Backing up",
+                        total = pending.size,
+                        processed = processed,
+                        uploaded = uploaded,
+                        duplicated = duplicated,
+                        failed = failed,
+                        currentFile = item.displayName,
+                        bytesDone = bytesDone,
+                        bytesTotal = totalBytes,
+                    )
+                )
+            }
+
+            val summary = buildString {
+                append("$uploaded uploaded, $duplicated already archived")
+                if (failed > 0) append(", $failed failed")
+            }
+
+            prefs.lastRunSummary = summary
+            prefs.lastRunAtMs = System.currentTimeMillis()
+            prefs.lastError = if (failed > 0) "$failed item(s) could not be backed up." else null
+
+            return SyncOutcome(
+                success = failed == 0,
+                scanned = scanned,
+                uploaded = uploaded,
+                duplicated = duplicated,
+                failed = failed,
+                summary = summary,
+                deletableItems = deletableItems(allItems, retentionDays),
+            )
+        } catch (ex: ApiException) {
+            return fail(ex.message ?: "Server rejected the request.")
+        } catch (ex: Exception) {
+            return fail(ex.message ?: "Backup failed.")
+        }
+    }
+
+    /** Verified items older than the retention horizon (spec §1: delete after N days). */
+    fun deletableItems(items: List<MediaItem>, retentionDays: Int): List<MediaItem> {
+        if (retentionDays <= 0) return emptyList()
+
+        val known = prefs.verifiedKeys()
+        val horizon = LocalDateTime.now().minusDays(retentionDays.toLong())
+        return items.filter { it.ledgerKey in known && it.captureDateLocal.isBefore(horizon) }
+    }
+
+    private fun fail(message: String): SyncOutcome {
+        prefs.lastError = message
+        prefs.lastRunAtMs = System.currentTimeMillis()
+        return SyncOutcome(success = false, error = message)
+    }
+
+    companion object {
+        private const val PROGRESS_STEP_BYTES = 8L * 1024 * 1024
+        private const val PROGRESS_STEP_MS = 2_000L
+
+        fun retentionHorizon(retentionDays: Int): Instant =
+            Instant.now().minusSeconds(retentionDays.toLong() * 24 * 60 * 60)
+    }
+}
+
+private fun ServerConfig.describe() = "$deviceName @ $serverUrl"

@@ -1,0 +1,128 @@
+@page
+@model DevicesIndexModel
+@{
+    ViewData["Title"] = "Devices";
+}
+
+<div class="page-head">
+    <div>
+        <h1>Android devices</h1>
+        <p class="subtitle">
+            Each phone authenticates with its own token. Verified files older than
+            <strong>@Model.DefaultRetentionDays</strong> day(s) are deleted on the device after the daily run
+            (preferred hour: <strong>@Model.PreferredSyncHour:00</strong>).
+        </p>
+    </div>
+</div>
+
+@if (Model.QrDevice is not null)
+{
+    <section class="card">
+        <h2>Onboarding QR · @Model.QrDevice.Name</h2>
+        <div class="qr-panel">
+            @if (Model.QrDataUrl is not null)
+            {
+                <img src="@Model.QrDataUrl" alt="Onboarding QR code for @Model.QrDevice.Name" />
+            }
+            <div>
+                <p class="subtitle" style="margin-bottom: .5rem;">
+                    Scan this code with the FamilyPhotoSync Android app to configure the server URL and device token.
+                </p>
+                <div class="token-box">
+                    <code>@Model.ServerUrl</code>
+                </div>
+                <p class="subtitle">
+                    Device label: <strong>@Model.QrDevice.Name</strong><br />
+                    Retention: <strong>@(Model.QrDevice.RetentionDaysOverride ?? Model.DefaultRetentionDays)</strong> day(s)
+                </p>
+                <a class="btn" asp-page="/Devices/Index">Hide QR</a>
+            </div>
+        </div>
+    </section>
+}
+
+<section class="card">
+    <h2>Fleet</h2>
+    @if (Model.Devices.Count == 0)
+    {
+        <p class="empty">No devices enrolled yet. Add the three family phones below.</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Device</th>
+                        <th>Status</th>
+                        <th>Retention</th>
+                        <th>Last seen</th>
+                        <th>Last upload</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var device in Model.Devices)
+                    {
+                        <tr>
+                            <td>
+                                <strong>@device.Name</strong><br />
+                                <span class="mono">@device.PlatformLabel</span>
+                            </td>
+                            <td>
+                                <span class="badge @(device.IsEnabled ? "badge-ok" : "")">@(device.IsEnabled ? "enabled" : "disabled")</span>
+                            </td>
+                            <td>@(device.RetentionDaysOverride?.ToString() ?? "default")</td>
+                            <td style="white-space: nowrap;">@DisplayFormat.FromUtc(device.LastSeenUtc)</td>
+                            <td style="white-space: nowrap;">@DisplayFormat.FromUtc(device.LastUploadUtc)</td>
+                            <td>
+                                <div class="actions">
+                                    <a class="btn btn-small" asp-page="/Devices/Index" asp-route-qr="@device.Id">Show QR</a>
+                                    <form method="post" asp-page-handler="Rotate" asp-route-id="@device.Id" class="inline"
+                                          onsubmit="return confirm('Rotate the token for @device.Name? The phone must be re-onboarded.');">
+                                        <button type="submit" class="btn btn-small">Rotate token</button>
+                                    </form>
+                                    <form method="post" asp-page-handler="Toggle" asp-route-id="@device.Id" class="inline">
+                                        <button type="submit" class="btn btn-small">@(device.IsEnabled ? "Disable" : "Enable")</button>
+                                    </form>
+                                    <form method="post" asp-page-handler="Delete" asp-route-id="@device.Id" class="inline"
+                                          onsubmit="return confirm('Delete device @device.Name? Archived files are not deleted.');">
+                                        <button type="submit" class="btn btn-small btn-danger">Delete</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+<section class="card" style="max-width: 720px;">
+    <h2>Enrol a device</h2>
+    <form method="post" asp-page-handler="Create">
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="NewDevice.Name"></label>
+                <input asp-for="NewDevice.Name" placeholder="LucaPhone" />
+                <span class="help">Used as the destination folder name for this phone.</span>
+                <span class="validation-error" asp-validation-for="NewDevice.Name"></span>
+            </div>
+            <div class="field">
+                <label asp-for="NewDevice.PlatformLabel"></label>
+                <input asp-for="NewDevice.PlatformLabel" placeholder="Samsung Galaxy S23" />
+                <span class="validation-error" asp-validation-for="NewDevice.PlatformLabel"></span>
+            </div>
+            <div class="field">
+                <label asp-for="NewDevice.RetentionDaysOverride"></label>
+                <input asp-for="NewDevice.RetentionDaysOverride" type="number" min="0" max="3650" placeholder="@Model.DefaultRetentionDays" />
+                <span class="help">Blank uses the server default.</span>
+                <span class="validation-error" asp-validation-for="NewDevice.RetentionDaysOverride"></span>
+            </div>
+        </div>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Enrol device</button>
+        </div>
+    </form>
+</section>

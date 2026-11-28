@@ -1,0 +1,176 @@
+# Database
+
+SQLite catalog, created and upgraded with EF Core migrations at startup. It lives on **local**
+storage (`Server:DatabaseDirectory`, default `%ProgramData%\FamilyPhotoSync\data\FamilyPhotoSync.db`),
+never on the SMB share.
+
+DbContext: [`FamilyPhotoSyncDbContext`](../src/FamilyPhotoSync.Core/Data/FamilyPhotoSyncDbContext.cs) ·
+Entities: [`Entities.cs`](../src/FamilyPhotoSync.Core/Data/Entities.cs) ·
+Migrations: [`Data/Migrations`](../src/FamilyPhotoSync.Core/Data/Migrations)
+
+## Tables
+
+### `SyncedAssets` — one row per archived file
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `Id` | INTEGER | PK, auto-increment |
+| `Sha256Hash` | TEXT(64) | Lower-case hex of the stored bytes |
+| `SourceLabel` | TEXT(128) | Device name or mapping label = `{Label}` folder |
+| `OriginalFileName` | TEXT(255) | Name as supplied |
+| `StoredFileName` | TEXT(255) | Name on disk (differs on collision) |
+| `RelativePath` | TEXT(600) | `2026/11/28/LucaPhone/IMG_0001.jpg` (forward slashes) |
+| `FullPath` | TEXT(1024) | Full UNC path |
+| `SizeBytes` | INTEGER | |
+| `MediaKind` | INTEGER | `0` Photo, `1` Video |
+| `CapturedAtLocal` | TEXT | Wall clock, used for folders |
+| `CaptureDateSource` | INTEGER | `0` Exif, `1` ClientProvided, `2` FileCreated, `3` FileModified, `4` Unknown |
+| `Origin` | INTEGER | `0` AndroidUpload, `1` StagingIngest |
+| `DeviceId` | INTEGER? | `AndroidDevices.Id` when uploaded |
+| `StagingMappingId` | INTEGER? | `StagingMappings.Id` when ingested |
+| `SyncedAtUtc` | TEXT | When committed |
+
+Indexes: unique `(SourceLabel, Sha256Hash)`, unique `FullPath`, `CapturedAtLocal`, `SyncedAtUtc`.
+
+### `AndroidDevices`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `Id` | INTEGER | PK |
+| `Name` | TEXT(128) | Unique; becomes `{Label}` |
+| `PlatformLabel` | TEXT(128) | Free text (e.g. "Samsung Galaxy S23") |
+| `ProtectedToken` | TEXT | Data Protection ciphertext of the 64-hex token |
+| `IsEnabled` | INTEGER | Disabled devices get `401` |
+| `RetentionDaysOverride` | INTEGER? | Wins over `AndroidClientPolicy:RetentionDays` |
+| `CreatedUtc`, `LastSeenUtc?`, `LastUploadUtc?` | TEXT | |
+
+Index: unique `Name`.
+
+### `StagingMappings`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `Id` | INTEGER | PK |
+| `Name` | TEXT(128) | Unique |
+| `SourceLocalPath` | TEXT(1024) | Local folder on the PC |
+| `TargetNasRoot` | TEXT(1024) | UNC root |
+| `TargetDeviceLabel` | TEXT(128) | `{Label}` |
+| `IncludeSubdirectories` | INTEGER | |
+| `PostIngestAction` | TEXT(32) | `KeepSource` / `DeleteSource` (stored as text) |
+| `IsEnabled` | INTEGER | |
+| `CreatedUtc` | TEXT | |
+| `LastRunUtc` | TEXT? | Last pass |
+| `LastError` | TEXT? | Cleared on the next successful edit/save |
+| `TotalFilesIngested` | INTEGER | Counter, incremented by `Stored` results |
+
+Index: unique `Name`.
+
+### `StagingLedger` — processed-file fingerprints
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `Id` | INTEGER | PK |
+| `StagingMappingId` | INTEGER | Owning mapping |
+| `SourcePath` | TEXT(1024) | Full local path |
+| `SizeBytes` | INTEGER | |
+| `LastWriteUtc` | TEXT | Truncated to milliseconds to match SQLite precision |
+| `ProcessedUtc` | TEXT | When processed |
+| `Outcome` | TEXT(32) | `Stored` or `Duplicate` |
+
+Index: unique `(StagingMappingId, SourcePath, SizeBytes, LastWriteUtc)`.
+Rows older than **180 days** are deleted at the start of each full pass.
+
+### `IngestLog` — Activity page
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `Id` | INTEGER | PK |
+| `TimestampUtc` | TEXT | Indexed |
+| `Level` | TEXT(16) | `Information`, `Warning`, `Error` |
+| `Category` | TEXT(32) | `Staging`, `Android`, `Nas`, `Digest`, `System` |
+| `Message` | TEXT(1024) | |
+| `Detail` | TEXT? | Path or error detail (never a secret) |
+
+There is no automatic pruning — see [operations.md](./operations.md#housekeeping).
+
+### `AppSettings` — UI overrides
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `Key` | TEXT(128) | PK, e.g. `NasSmb.Host` |
+| `Value` | TEXT | Encrypted values for `*.PasswordProtected` |
+| `UpdatedUtc` | TEXT | |
+
+## Entity relationships
+
+```mermaid
+erDiagram
+    AndroidDevices ||--o{ SyncedAssets : "DeviceId"
+    StagingMappings ||--o{ SyncedAssets : "StagingMappingId"
+    StagingMappings ||--o{ StagingLedger : "StagingMappingId"
+```
+
+Foreign keys are **not** declared: the columns are historical references, so deleting a device or a
+mapping never touches archived rows (and never cascades). The Web UI shows the history unaffected.
+
+## Migrations
+
+Applied automatically on startup (`DatabaseBootstrapper` → `Database.MigrateAsync`), and by the test
+fixture, so a broken migration fails `dotnet test`.
+
+```powershell
+dotnet tool restore
+dotnet dotnet-ef migrations add <Name> --project src\FamilyPhotoSync.Core --startup-project src\FamilyPhotoSync.Core --output-dir Data\Migrations
+dotnet dotnet-ef migrations list --project src\FamilyPhotoSync.Core --startup-project src\FamilyPhotoSync.Core
+```
+
+Current migration: `InitialCreate` (see `__EFMigrationsHistory`).
+
+The design-time factory
+([`FamilyPhotoSyncDbContextFactory`](../src/FamilyPhotoSync.Core/Data/FamilyPhotoSyncDbContextFactory.cs))
+uses a throwaway `design-time.db`; it is git-ignored.
+
+> Databases created by an older build that used `EnsureCreated` have no migrations history. Delete
+> `FamilyPhotoSync.db*` once and let the service recreate it — files on the NAS are not affected, but
+> the catalog (dedup history, device/mapping rows) is lost.
+
+## Inspecting and querying
+
+```powershell
+$db = "$env:ProgramData\FamilyPhotoSync\data\FamilyPhotoSync.db"
+python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('select count(*) from SyncedAssets').fetchone())" $db
+```
+
+Useful queries:
+
+```sql
+-- ingest volume per label for the last 7 days
+SELECT SourceLabel, COUNT(*) AS Files, SUM(SizeBytes)/1048576 AS MiB
+FROM SyncedAssets
+WHERE SyncedAtUtc >= datetime('now', '-7 days')
+GROUP BY SourceLabel ORDER BY Files DESC;
+
+-- files whose capture date came from a fallback (metadata problems)
+SELECT COUNT(*) FROM SyncedAssets WHERE CaptureDateSource IN (2,3,4);
+
+-- mapping health
+SELECT Name, IsEnabled, LastRunUtc, LastError, TotalFilesIngested FROM StagingMappings;
+
+-- recent errors
+SELECT TimestampUtc, Category, Message FROM IngestLog
+WHERE Level = 'Error' ORDER BY TimestampUtc DESC LIMIT 20;
+```
+
+`SyncedAtUtc`, `TimestampUtc`, `ProcessedUtc` and `CreatedUtc` are ISO-8601 text; `datetime('now')`
+comparisons assume the same UTC basis.
+
+## Backup and retention
+
+| Object | Location | Backup |
+| --- | --- | --- |
+| Catalog | `FamilyPhotoSync.db` (+ `-wal`, `-shm`) | Stop the service, copy all three files |
+| Key ring | `Server:DataProtectionKeyDirectory` | Copy with the catalog — without it the stored secrets and device tokens are unreadable |
+| Archive | NAS share | Independent of the catalog; the catalog is metadata only |
+
+Restore = put both back in the configured locations and start the service; no import step.
+Details: [operations.md](./operations.md#backup-and-restore).

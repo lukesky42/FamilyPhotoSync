@@ -1,0 +1,20 @@
+@page
+@model ErrorModel
+@{
+    ViewData["Title"] = "Error";
+}
+
+<div class="page-head">
+    <div>
+        <h1>Something went wrong</h1>
+        <p class="subtitle">The request could not be completed. Check the activity log for details.</p>
+    </div>
+</div>
+
+<section class="card">
+    @if (Model.ShowRequestId)
+    {
+        <p>Request ID: <span class="mono">@Model.RequestId</span></p>
+    }
+    <p><a asp-page="/Index">Back to the dashboard</a></p>
+</section>

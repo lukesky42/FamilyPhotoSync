@@ -1,0 +1,86 @@
+@page
+@model MappingsIndexModel
+@{
+    ViewData["Title"] = "Mappings";
+}
+
+<div class="page-head">
+    <div>
+        <h1>Staging mappings</h1>
+        <p class="subtitle">Desktop folders monitored and routed to the NAS. Changes take effect on the next polling pass.</p>
+    </div>
+    <a class="btn btn-primary" asp-page="/Mappings/Edit">New mapping</a>
+</div>
+
+<section class="card">
+    @if (Model.Mappings.Count == 0)
+    {
+        <p class="empty">No mappings yet. Create one to start ingesting a desktop folder.</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Mapping</th>
+                        <th>Source</th>
+                        <th>Target</th>
+                        <th>Options</th>
+                        <th>Status</th>
+                        <th>Last run</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var mapping in Model.Mappings)
+                    {
+                        <tr>
+                            <td>
+                                <strong>@mapping.Name</strong><br />
+                                <span class="mono">label: @mapping.TargetDeviceLabel</span>
+                            </td>
+                            <td class="mono">@mapping.SourceLocalPath</td>
+                            <td class="mono">@mapping.TargetNasRoot</td>
+                            <td>
+                                <span class="badge">@(mapping.IncludeSubdirectories ? "subdirs" : "top level")</span>
+                                <span class="badge">@mapping.PostIngestAction</span>
+                            </td>
+                            <td>
+                                @if (!mapping.IsEnabled)
+                                {
+                                    <span class="badge">disabled</span>
+                                }
+                                else if (!string.IsNullOrEmpty(mapping.LastError))
+                                {
+                                    <span class="badge badge-error" title="@mapping.LastError">error</span>
+                                }
+                                else
+                                {
+                                    <span class="badge badge-ok">ok</span>
+                                }
+                                <div class="hint mono">@mapping.TotalFilesIngested ingested</div>
+                            </td>
+                            <td style="white-space: nowrap;">@DisplayFormat.FromUtc(mapping.LastRunUtc)</td>
+                            <td>
+                                <div class="actions">
+                                    <form method="post" asp-page-handler="Run" asp-route-id="@mapping.Id" class="inline">
+                                        <button type="submit" class="btn btn-small">Run now</button>
+                                    </form>
+                                    <a class="btn btn-small" asp-page="/Mappings/Edit" asp-route-id="@mapping.Id">Edit</a>
+                                    <form method="post" asp-page-handler="Toggle" asp-route-id="@mapping.Id" class="inline">
+                                        <button type="submit" class="btn btn-small">@(mapping.IsEnabled ? "Disable" : "Enable")</button>
+                                    </form>
+                                    <form method="post" asp-page-handler="Delete" asp-route-id="@mapping.Id" class="inline"
+                                          onsubmit="return confirm('Delete mapping @mapping.Name? Files already archived are not affected.');">
+                                        <button type="submit" class="btn btn-small btn-danger">Delete</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
