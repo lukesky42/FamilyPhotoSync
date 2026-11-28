@@ -138,50 +138,60 @@ public sealed class AssetStorageService : IAssetStorageService
 
             if (destinationPath is null)
             {
-                // The exact same bytes are already on disk under the original name.
+                // Identical bytes are already on disk: keep them and make sure the catalog knows
+                // about them, so a rebuilt/lost catalog repopulates without copying anything.
                 SafeDelete(tempPath);
                 tempPath = null;
 
-                var relativeExisting = NasPath.ToRelativeSlashPath(Path.GetRelativePath(root, Path.Combine(dayDirectory, storedName)));
+                var existingPath = Path.Combine(dayDirectory, storedName);
+                var relativeExisting = NasPath.ToRelativeSlashPath(Path.GetRelativePath(root, existingPath));
+                var recovered = CreateAsset(request, label, fileName, storedName, relativeExisting, existingPath, sha256, sizeBytes, captureDate);
+
+                db.SyncedAssets.Add(recovered);
+                db.IngestLog.Add(new IngestLogEntry
+                {
+                    TimestampUtc = recovered.SyncedAtUtc,
+                    Level = "Information",
+                    Category = CategoryFor(request.Origin),
+                    Message = $"Recovered existing file '{storedName}' for '{label}'.",
+                    Detail = relativeExisting
+                });
+
+                try
+                {
+                    await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (DbUpdateException ex)
+                {
+                    // Another process already recorded this path; the duplicate answer is still correct.
+                    _logger.LogDebug(ex, "Could not record recovered asset {Path}.", existingPath);
+                    db.ChangeTracker.Clear();
+                }
+
                 return new IngestResult(
                     IngestStatus.Duplicate,
                     "Identical content already exists at the destination path.",
                     sha256,
                     sizeBytes,
                     relativeExisting,
-                    Path.Combine(dayDirectory, storedName),
+                    existingPath,
                     storedName,
-                    captureDate.LocalDate);
+                    captureDate.LocalDate,
+                    renamed);
             }
 
             await MoveWithRetryAsync(tempPath, destinationPath, cancellationToken).ConfigureAwait(false);
             tempPath = null;
 
             var relativePath = NasPath.ToRelativeSlashPath(Path.GetRelativePath(root, destinationPath));
-            var asset = new SyncedAsset
-            {
-                Sha256Hash = sha256,
-                SourceLabel = label,
-                OriginalFileName = fileName,
-                StoredFileName = storedName,
-                RelativePath = relativePath,
-                FullPath = destinationPath,
-                SizeBytes = sizeBytes,
-                MediaKind = MediaFileTypes.Classify(fileName),
-                CapturedAtLocal = captureDate.LocalDate,
-                CaptureDateSource = captureDate.Source,
-                Origin = request.Origin,
-                DeviceId = request.DeviceId,
-                StagingMappingId = request.StagingMappingId,
-                SyncedAtUtc = _timeProvider.GetUtcNow().UtcDateTime
-            };
+            var asset = CreateAsset(request, label, fileName, storedName, relativePath, destinationPath, sha256, sizeBytes, captureDate);
 
             db.SyncedAssets.Add(asset);
             db.IngestLog.Add(new IngestLogEntry
             {
                 TimestampUtc = asset.SyncedAtUtc,
                 Level = "Information",
-                Category = request.Origin == IngestOrigin.AndroidUpload ? ActivityCategories.Android : ActivityCategories.Staging,
+                Category = CategoryFor(request.Origin),
                 Message = renamed
                     ? $"Stored '{fileName}' as '{storedName}' for '{label}' (name collision)."
                     : $"Stored '{fileName}' for '{label}'.",
@@ -226,6 +236,36 @@ public sealed class AssetStorageService : IAssetStorageService
             _commitLock.Release();
         }
     }
+
+    private SyncedAsset CreateAsset(
+        IngestRequest request,
+        string label,
+        string fileName,
+        string storedName,
+        string relativePath,
+        string fullPath,
+        string sha256,
+        long sizeBytes,
+        CaptureDateResult captureDate) => new()
+        {
+            Sha256Hash = sha256,
+            SourceLabel = label,
+            OriginalFileName = fileName,
+            StoredFileName = storedName,
+            RelativePath = relativePath,
+            FullPath = fullPath,
+            SizeBytes = sizeBytes,
+            MediaKind = MediaFileTypes.Classify(fileName),
+            CapturedAtLocal = captureDate.LocalDate,
+            CaptureDateSource = captureDate.Source,
+            Origin = request.Origin,
+            DeviceId = request.DeviceId,
+            StagingMappingId = request.StagingMappingId,
+            SyncedAtUtc = _timeProvider.GetUtcNow().UtcDateTime
+        };
+
+    private static string CategoryFor(IngestOrigin origin) =>
+        origin == IngestOrigin.AndroidUpload ? ActivityCategories.Android : ActivityCategories.Staging;
 
     private static async Task<(string Sha256, long SizeBytes)> WriteStagedCopyWithHashAsync(
         Stream source,
@@ -296,9 +336,16 @@ public sealed class AssetStorageService : IAssetStorageService
             var suffix = attempt == 1 ? shortHash : $"{shortHash}-{attempt}";
             var storedName = $"{withoutExtension}_{suffix}{extension}";
             var path = Path.Combine(directory, storedName);
+
             if (!File.Exists(path))
             {
                 return (path, storedName, true);
+            }
+
+            // A previous run (before a catalog reset) may already have stored these bytes here.
+            if (await HashFileAsync(path, cancellationToken).ConfigureAwait(false) == sha256)
+            {
+                return (null, storedName, true);
             }
         }
 

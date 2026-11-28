@@ -71,6 +71,13 @@ public sealed class ServerOptions
     /// <summary>Data Protection key ring folder. Relative paths resolve against the content root.</summary>
     public string DataProtectionKeyDirectory { get; set; } = "data/keys";
 
+    /// <summary>
+    /// Windows DPAPI scope that protects the key ring: <c>CurrentUser</c> (default) or
+    /// <c>LocalMachine</c>. Machine scope lets the same catalog+keys move between a console run
+    /// and the Windows service, which usually runs as a different account.
+    /// </summary>
+    public string DataProtectionKeyScope { get; set; } = "CurrentUser";
+
     /// <summary>Base URL advertised to Android clients in QR codes. Defaults to the request base URL.</summary>
     public string? PublicBaseUrl { get; set; }
 }

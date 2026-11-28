@@ -23,12 +23,14 @@ internal sealed class TestEnvironment : IDisposable
 {
     private readonly SqliteConnection _connection;
     private readonly string _root;
+    private readonly bool _ownsRoot;
     private readonly List<IServiceScope> _scopes = [];
 
-    private TestEnvironment(SqliteConnection connection, string root, ServiceProvider provider)
+    private TestEnvironment(SqliteConnection connection, string root, bool ownsRoot, ServiceProvider provider)
     {
         _connection = connection;
         _root = root;
+        _ownsRoot = ownsRoot;
         Provider = provider;
     }
 
@@ -45,9 +47,9 @@ internal sealed class TestEnvironment : IDisposable
         return scope.ServiceProvider.GetRequiredService<FamilyPhotoSyncDbContext>();
     }
 
-    public static TestEnvironment Create(IMediaDateResolver? dateResolver = null, bool allowLocalPaths = true)
+    public static TestEnvironment Create(IMediaDateResolver? dateResolver = null, bool allowLocalPaths = true, string? nasRootOverride = null)
     {
-        var root = Path.Combine(Path.GetTempPath(), $"fps-tests-{Guid.NewGuid():N}");
+        var root = nasRootOverride ?? Path.Combine(Path.GetTempPath(), $"fps-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
 
         var connection = new SqliteConnection("Data Source=:memory:");
@@ -71,7 +73,7 @@ internal sealed class TestEnvironment : IDisposable
             scope.ServiceProvider.GetRequiredService<FamilyPhotoSyncDbContext>().Database.Migrate();
         }
 
-        return new TestEnvironment(connection, root, provider);
+        return new TestEnvironment(connection, root, ownsRoot: nasRootOverride is null, provider);
     }
 
     public Stream Content(string text) => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text));
@@ -86,6 +88,11 @@ internal sealed class TestEnvironment : IDisposable
         Provider.Dispose();
         _connection.Dispose();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        if (!_ownsRoot)
+        {
+            return;
+        }
 
         try
         {

@@ -156,6 +156,47 @@ public sealed class AssetStorageServiceTests
     }
 
     [Fact]
+    public async Task Reupload_after_a_catalog_reset_recovers_the_rows_without_copying_files()
+    {
+        using var first = TestEnvironment.Create();
+        var nasRoot = first.NasRoot;
+
+        IngestRequest Request(TestEnvironment env, string content, string name) => new()
+        {
+            Content = env.Content(content),
+            SourceLabel = "LucaPhone",
+            TargetNasRoot = nasRoot,
+            FileName = name,
+            CapturedDateFallback = FallbackDate
+        };
+
+        // Two files that collide on the name: the second is stored as IMG_1_<hash6>.jpg.
+        await first.Storage.IngestAsync(Request(first, "first-photo", "IMG_1.jpg"));
+        var collision = await first.Storage.IngestAsync(Request(first, "second-photo", "IMG_1.jpg"));
+        Assert.True(collision.RenamedForCollision);
+
+        var filesAfterIngest = Directory.GetFiles(Path.Combine(nasRoot, "2026", "11", "28", "LucaPhone")).Length;
+        Assert.Equal(2, filesAfterIngest);
+
+        // A wiped catalog: fresh database, same NAS folder (the phone is re-onboarded and re-uploads).
+        using var second = TestEnvironment.Create(nasRootOverride: nasRoot);
+
+        var recovered1 = await second.Storage.IngestAsync(Request(second, "first-photo", "IMG_1.jpg"));
+        var recovered2 = await second.Storage.IngestAsync(Request(second, "second-photo", "IMG_1.jpg"));
+
+        Assert.Equal(IngestStatus.Duplicate, recovered1.Status);
+        Assert.Equal(IngestStatus.Duplicate, recovered2.Status);
+        Assert.Equal(collision.RelativePath, recovered2.RelativePath);
+
+        // No extra bytes on the NAS, but the catalog is whole again.
+        Assert.Equal(filesAfterIngest, Directory.GetFiles(Path.Combine(nasRoot, "2026", "11", "28", "LucaPhone")).Length);
+
+        using var db = second.CreateDbContext();
+        Assert.Equal(2, await db.SyncedAssets.CountAsync());
+        Assert.Equal(2, db.SyncedAssets.Select(a => a.FullPath).Distinct().Count());
+    }
+
+    [Fact]
     public async Task Mapped_drive_target_is_rejected()
     {
         using var env = TestEnvironment.Create(allowLocalPaths: false);

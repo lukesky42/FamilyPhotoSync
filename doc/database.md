@@ -174,3 +174,8 @@ comparisons assume the same UTC basis.
 
 Restore = put both back in the configured locations and start the service; no import step.
 Details: [operations.md](./operations.md#backup-and-restore).
+
+Without a catalog backup the metadata can be rebuilt from the archive: re-running the phones and the
+staging mappings re-verifies each file against the destination content and recreates the
+`SyncedAssets` rows (no bytes are copied). Device rows and their tokens cannot be recovered this way —
+re-enrol and rotate.

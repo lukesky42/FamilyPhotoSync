@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using FamilyPhotoSync.Core.Data;
 using FamilyPhotoSync.Core.Options;
 using FamilyPhotoSync.Core.Services;
+using FamilyPhotoSync.Server.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
@@ -28,11 +29,13 @@ public sealed class NewDeviceForm
 public sealed class DevicesIndexModel(
     IAndroidDeviceService devices,
     IQrCodeRenderer qrRenderer,
+    IServerUrlSettingsProvider serverUrls,
     IOptionsMonitor<ServerOptions> serverOptions,
     IOptionsMonitor<AndroidClientPolicyOptions> clientPolicy,
     IActivityLog activityLog) : PageModel
 {
-    [BindProperty]
+    // Bound explicitly in OnPostCreateAsync: the other handlers on this page must not be
+    // evaluated against an empty device form.
     public NewDeviceForm NewDevice { get; set; } = new();
 
     public IReadOnlyList<AndroidDevice> Devices { get; private set; } = [];
@@ -45,12 +48,19 @@ public sealed class DevicesIndexModel(
 
     public string? QrDataUrl { get; private set; }
 
+    /// <summary>Base URL the QR code encodes; phones must be able to reach it.</summary>
     public string ServerUrl { get; private set; } = string.Empty;
+
+    public bool ServerUrlIsLoopback { get; private set; }
+
+    public IReadOnlyList<string> SuggestedServerUrls { get; private set; } = [];
+
+    public string? PublicBaseUrlError { get; private set; }
 
     public async Task OnGetAsync(int? qr, CancellationToken cancellationToken)
     {
         Devices = await devices.ListAsync(cancellationToken);
-        ServerUrl = ResolveServerUrl();
+        await ResolveServerUrlAsync(cancellationToken);
 
         if (qr is { } deviceId)
         {
@@ -68,8 +78,58 @@ public sealed class DevicesIndexModel(
         }
     }
 
+    /// <summary>Stores the LAN URL used in QR codes so a phone can reach this PC.</summary>
+    public async Task<IActionResult> OnPostSaveServerUrlAsync(string? publicBaseUrl, CancellationToken cancellationToken)
+    {
+        var normalised = ServerUrlSettingsProvider.Normalize(publicBaseUrl);
+
+        if (normalised is not null && !IsHttpUrl(normalised))
+        {
+            PublicBaseUrlError = "Enter an absolute http(s) URL, for example http://192.168.1.50:5080.";
+            Devices = await devices.ListAsync(cancellationToken);
+            await ResolveServerUrlAsync(cancellationToken);
+            ServerUrl = normalised;
+            return Page();
+        }
+
+        await serverUrls.SavePublicBaseUrlAsync(normalised, cancellationToken);
+
+        await activityLog.InfoAsync(
+            ActivityCategories.Android,
+            normalised is null
+                ? "QR server URL reset to the request host."
+                : $"QR server URL set to {normalised}.",
+            cancellationToken: cancellationToken);
+
+        TempData["StatusMessage"] = normalised is null
+            ? "QR codes now use the address you open the UI with."
+            : $"QR codes now advertise {normalised}.";
+
+        return RedirectToPage();
+    }
+
+    private static bool IsHttpUrl(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
+    private async Task ResolveServerUrlAsync(CancellationToken cancellationToken)
+    {
+        var fromDatabase = await serverUrls.GetPublicBaseUrlAsync(cancellationToken);
+        var fromConfiguration = ServerUrlSettingsProvider.Normalize(serverOptions.CurrentValue.PublicBaseUrl);
+
+        ServerUrl = fromDatabase ?? fromConfiguration ?? $"{Request.Scheme}://{Request.Host}";
+        ServerUrlIsLoopback = LocalNetwork.IsLoopback(ServerUrl);
+
+        SuggestedServerUrls = ServerUrlIsLoopback && Uri.TryCreate(ServerUrl, UriKind.Absolute, out var uri)
+            ? LocalNetwork.GetLanBaseUrls(uri.Port > 0 ? uri.Port : 5080)
+            : [];
+    }
+
     public async Task<IActionResult> OnPostCreateAsync(CancellationToken cancellationToken)
     {
+        NewDevice = new NewDeviceForm();
+        await TryUpdateModelAsync(NewDevice, nameof(NewDevice));
+
         if (!ModelState.IsValid)
         {
             await OnGetAsync(null, cancellationToken);
@@ -149,13 +209,5 @@ public sealed class DevicesIndexModel(
 
         TempData["StatusMessage"] = $"Device '{device.Name}' deleted. Archived files are untouched.";
         return RedirectToPage();
-    }
-
-    private string ResolveServerUrl()
-    {
-        var configured = serverOptions.CurrentValue.PublicBaseUrl;
-        return string.IsNullOrWhiteSpace(configured)
-            ? $"{Request.Scheme}://{Request.Host}"
-            : configured.TrimEnd('/');
     }
 }

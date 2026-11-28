@@ -43,8 +43,9 @@ Fast lookup first, deeper sections below. Log messages are quoted exactly as the
 something else; regenerate it from **Devices → Show QR**.
 
 **Phone pairs but every request fails** — the QR's `url` must be reachable *from the phone*. A QR showing
-`http://localhost:5080` was generated while browsing via `localhost`; set `Server:PublicBaseUrl` to
-`http://192.168.1.50:5080` (then restart) or browse the UI from the LAN IP.
+`http://localhost:5080` was generated while browsing via `localhost`. The Devices page flags this
+("Phones cannot reach …") and offers a prefilled LAN address; the value is also editable in
+**Settings → Server address for Android phones** (`Server:PublicBaseUrl` is the file fallback).
 
 ---
 
@@ -122,6 +123,8 @@ only when the file is ingested again — delete it manually or clear the lock).
 | Upload returns `413` | File larger than `MaxUploadBytes` | Raise the limit (needs a restart) or record shorter clips |
 | *Backup finished: 0 uploaded, 0 already archived, N failed* | Per-file failures | Server **Activity** filter `Level=Error`, category `Android` |
 | Nothing happens at night | WorkManager constraints: needs unmetered network and battery not low; doze can delay the job | Use **Queue** while charging on Wi-Fi; check `adb shell dumpsys jobscheduler` |
+| Phone says *Everything is already backed up* although the server's Assets page is empty | The phone was enrolled against another server/token but kept its old ledger. Current builds clear the ledger automatically when the URL or token changes; for an older build use Settings → **Un-enrol**, then scan the QR again |
+| After switching servers the first run is slow | The ledger was cleared, so every file is hashed and `verify`-checked once; nothing is re-uploaded when the server already has it |
 | Progress frozen for minutes on one video | Large file streaming; notification updates every 8 MB / 2 s | Normal |
 | *Remove local copies* shows no dialog | API < 30 (direct delete) or nothing eligible | Check retention days and the verified count |
 
@@ -163,6 +166,7 @@ The catalog key is `(SourceLabel, Sha256Hash)`.
 | Renamed copy of the same bytes → duplicate, no new file | Hash matches |
 | Same name, different content → `name_hash6.ext` | Collision rename |
 | Re-upload after deleting the NAS file by hand → **not** re-created | The catalog still has the row; delete the row (or reset the catalog) if you need it back |
+| After a catalog reset the Assets page is empty but the NAS has files | Re-run the phones (or staging) once: identical files are answered as `duplicate` and their catalog rows are recreated without copying bytes |
 
 ---
 
@@ -199,8 +203,11 @@ process; the ingest pipeline keeps working but loses history. Fix file permissio
 start, mappings are not being persisted (database not writable).
 
 **`The stored NAS password could not be decrypted. Re-enter it in the Web Admin UI.`** — the Data
-Protection key ring changed or the DB was restored from another machine/account. Re-enter NAS and SMTP
-passwords; device tokens must be rotated as well.
+Protection key ring changed, or the DB was restored from another machine/account (`CurrentUser` DPAPI
+scope). Re-enter NAS and SMTP passwords; device tokens must be rotated as well. To avoid this when the
+service account differs from the account used for a trial run, set
+`Server:DataProtectionKeyScope` to `LocalMachine` before the first setup
+([operations.md](./operations.md#the-account-problem-and-the-fix)).
 
 ---
 

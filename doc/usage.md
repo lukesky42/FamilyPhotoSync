@@ -97,6 +97,13 @@ Post-ingest deletion only happens after the file is committed and recorded.
 
 ### 3.3 Phones — **Devices**
 
+Before enrolling, make sure the QR contains a URL the phone can reach. The Devices page checks this
+for you: if the address you are browsing with is `localhost`/`127.0.0.1`, it shows
+**"Phones cannot reach …"** with a form pre-filled with a detected LAN address (e.g.
+`http://192.168.1.50:5080`). Press **Use this address** once. The same value can be set in
+**Settings → Server address for Android phones** (`Server:PublicBaseUrl` in `appsettings.json` is the
+fallback).
+
 1. Type a device name (`LucaPhone`, `RealmeAnna`, `RealmeBen`) and press **Enrol device**.
 2. The onboarding QR is shown immediately (re-open with **Show QR**).
 3. The e-mail/retention defaults come from `AndroidClientPolicy`; per-device overrides are optional.
@@ -104,8 +111,10 @@ Post-ingest deletion only happens after the file is committed and recorded.
 ### 3.4 E-mail digest (optional) — **Settings → E-mail digest**
 
 Fill in host/port, STARTTLS or implicit TLS, credentials, from-address and recipients; press
-**Send test e-mail**. The digest itself is scheduled by `Digest:Enabled` and `Digest:SendHourLocal`
-in `appsettings.json` (see [configuration.md](./configuration.md#digest)).
+**Save SMTP settings**, then **Send test e-mail** (the test uses the saved settings). The digest itself
+is scheduled by `Digest:Enabled` and `Digest:SendHourLocal` in `appsettings.json` (see
+[configuration.md](./configuration.md#digest)). Leave the host and recipients empty to keep mail
+delivery disabled.
 
 ---
 
@@ -199,6 +208,8 @@ A duplicate upload shows `Everything is already backed up.` on the phone and add
 | Task | Steps |
 | --- | --- |
 | Change the NAS | Settings → new host/share/password → **Test connection**. Existing files stay where they are; new files follow the new root |
+| Move a local trial run to the service | UI settings live in the database, not in `appsettings.json` — point both runs at the same folders (or copy `data\*` including `keys\`) and see [operations.md](./operations.md#keeping-settings-when-moving-from-a-local-run-to-the-service) |
+| Move an already-enrolled phone to production | Re-scan the **production** QR (or keep the URL/port), see [android-client.md](./android-client.md#moving-a-phone-from-a-local-trial-to-production) |
 | Re-create a lost phone | Devices → **Rotate token** → re-scan the QR on the phone |
 | Reset the server catalog | Stop the service, delete `FamilyPhotoSync.db*` from `Server:DatabaseDirectory`, start again (files on the NAS are untouched, mappings re-seed from `appsettings.json`) |
 | Un-enrol one phone | Devices → **Delete** (archived files stay) |

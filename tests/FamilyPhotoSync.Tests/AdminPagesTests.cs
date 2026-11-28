@@ -22,6 +22,169 @@ public sealed class AdminPagesTests : IClassFixture<FamilyPhotoSyncAppFactory>
     }
 
     [Fact]
+    public async Task Smtp_settings_can_be_saved_without_touching_the_nas_form()
+    {
+        var page = await _client.GetStringAsync("/Settings");
+        var token = ExtractAntiforgeryToken(page);
+
+        var response = await _client.PostAsync("/Settings?handler=SaveSmtp", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Smtp.Host"] = "smtp.family.test",
+            ["Smtp.Port"] = "465",
+            ["Smtp.UseSslOnConnect"] = "true",
+            ["Smtp.Username"] = "digest@family.test",
+            ["Smtp.FromAddress"] = "digest@family.test",
+            ["Smtp.FromDisplayName"] = "FamilyPhotoSync",
+            ["Smtp.ToAddresses"] = "family@family.test; partner@family.test"
+        }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var smtp = _factory.GetService<ISmtpSettingsProvider>();
+        var options = await smtp.GetOptionsAsync();
+
+        Assert.Equal("smtp.family.test", options.Host);
+        Assert.Equal(465, options.Port);
+        Assert.True(options.UseSslOnConnect);
+        Assert.Equal("digest@family.test", options.FromAddress);
+        Assert.Equal(new[] { "family@family.test", "partner@family.test" }, options.ToAddresses);
+    }
+
+    [Fact]
+    public async Task Saving_one_settings_form_does_not_wipe_the_other()
+    {
+        var token = ExtractAntiforgeryToken(await _client.GetStringAsync("/Settings"));
+
+        await _client.PostAsync("/Settings?handler=SaveSmtp", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Smtp.Host"] = "smtp.keep.test",
+            ["Smtp.Port"] = "587",
+            ["Smtp.FromAddress"] = "keep@family.test",
+            ["Smtp.ToAddresses"] = "keep@family.test"
+        }));
+
+        token = ExtractAntiforgeryToken(await _client.GetStringAsync("/Settings"));
+
+        await _client.PostAsync("/Settings?handler=SaveNas", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Nas.Host"] = "192.168.1.77",
+            ["Nas.ShareName"] = "FamilyPhotos",
+            ["Nas.Username"] = "photosync_svc",
+            ["Nas.ReconnectOnFailure"] = "true",
+            ["Nas.HealthCheckIntervalMinutes"] = "15"
+        }));
+
+        var smtp = await _factory.GetService<ISmtpSettingsProvider>().GetOptionsAsync();
+        var nas = await _factory.GetService<INasSettingsProvider>().GetConnectionSettingsAsync();
+
+        Assert.Equal("smtp.keep.test", smtp.Host);
+        Assert.Equal("keep@family.test", smtp.FromAddress);
+        Assert.Equal("192.168.1.77", nas.Host);
+        Assert.Equal("FamilyPhotos", nas.ShareName);
+    }
+
+    [Fact]
+    public async Task Smtp_settings_can_be_cleared()
+    {
+        var token = ExtractAntiforgeryToken(await _client.GetStringAsync("/Settings"));
+
+        // Empty host/recipients is the supported way to disable mail delivery from the UI.
+        var response = await _client.PostAsync("/Settings?handler=SaveSmtp", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Smtp.Host"] = "",
+            ["Smtp.Port"] = "587",
+            ["Smtp.FromAddress"] = "",
+            ["Smtp.ToAddresses"] = ""
+        }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var smtp = await _factory.GetService<ISmtpSettingsProvider>().GetOptionsAsync();
+        Assert.Equal(string.Empty, smtp.Host);
+        Assert.Empty(smtp.ToAddresses);
+    }
+
+    [Fact]
+    public async Task Public_base_url_drives_the_qr_code_address()
+    {
+        var token = ExtractAntiforgeryToken(await _client.GetStringAsync("/Settings"));
+
+        var response = await _client.PostAsync("/Settings?handler=SaveServerUrl", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["ServerUrl.Url"] = "http://192.168.1.50:5080/"
+        }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var provider = _factory.GetService<IServerUrlSettingsProvider>();
+        Assert.Equal("http://192.168.1.50:5080", await provider.GetPublicBaseUrlAsync());
+
+        var devicesPage = await _client.GetStringAsync("/Devices");
+        Assert.Contains("http://192.168.1.50:5080", devicesPage);
+        Assert.DoesNotContain("not reachable from a phone", devicesPage);
+    }
+
+    [Fact]
+    public async Task Invalid_public_base_url_is_rejected()
+    {
+        var provider = _factory.GetService<IServerUrlSettingsProvider>();
+        await provider.SavePublicBaseUrlAsync(null);
+
+        var token = ExtractAntiforgeryToken(await _client.GetStringAsync("/Settings"));
+
+        var response = await _client.PostAsync("/Settings?handler=SaveServerUrl", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["ServerUrl.Url"] = "not-a-url"
+        }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("absolute http(s) URL", await response.Content.ReadAsStringAsync());
+        Assert.Null(await provider.GetPublicBaseUrlAsync());
+    }
+
+    [Fact]
+    public async Task Device_can_be_enrolled_from_the_admin_ui()
+    {
+        var page = await _client.GetStringAsync("/Devices");
+        var token = ExtractAntiforgeryToken(page);
+
+        var response = await _client.PostAsync("/Devices?handler=Create", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["NewDevice.Name"] = "EnrolledFromUi",
+            ["NewDevice.PlatformLabel"] = "Samsung Galaxy S23"
+        }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var devices = await _factory.GetService<IAndroidDeviceService>().ListAsync();
+        Assert.Contains(devices, d => d.Name == "EnrolledFromUi");
+    }
+
+    [Fact]
+    public async Task Device_enrolment_validates_the_name()
+    {
+        var page = await _client.GetStringAsync("/Devices");
+        var token = ExtractAntiforgeryToken(page);
+
+        var response = await _client.PostAsync("/Devices?handler=Create", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["NewDevice.Name"] = "",
+            ["NewDevice.PlatformLabel"] = "POCO"
+        }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("device name is required", await response.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Settings_store_the_nas_password_encrypted_and_masked()
     {
         var page = await _client.GetStringAsync("/Settings");

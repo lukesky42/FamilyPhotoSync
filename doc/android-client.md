@@ -82,6 +82,20 @@ Progress is reported at most every 8 MB or 2 s during an upload to keep the noti
 `"<mediaId>:<dateTakenMs>"` survives MediaStore re-indexing. The ledger is **not** a second catalog:
 it only says "this phone's row was confirmed".
 
+**When the ledger is cleared** — the ledger only means something for the exact `(server, token)` pair
+that confirmed it ([`EnrolmentPolicy`](../android/app/src/main/java/net/familyphotosync/app/data/EnrolmentPolicy.kt)):
+
+| Event | Ledger | Why |
+| --- | --- | --- |
+| Normal run, app update | kept | same identity |
+| Re-scan QR with the same URL **and** the same token | kept | same server, same device record |
+| QR/manual enrolment with a **different URL** (e.g. `localhost:5118` → production) | **cleared** | files must be verified against the new server |
+| QR/manual enrolment with a **different token** (device re-created, token rotated) | **cleared** | the old confirmations belong to another record |
+| **Un-enrol** | **cleared** | "forget this server and what it confirmed" |
+
+After a clear, the next run hashes each file and asks `GET /api/sync/verify`; nothing is re-uploaded
+when the server already has it.
+
 ## Scheduling
 
 | Trigger | Request |
@@ -93,6 +107,47 @@ it only says "this phone's row was confirmed".
 
 The worker calls `setForegroundAsync` with a `dataSync` foreground notification; the manifest declares
 `androidx.work.impl.foreground.SystemForegroundService` with `foregroundServiceType="dataSync"`.
+
+## Moving a phone from a local trial to production
+
+The phone only stores four things: `serverUrl`, the device `token`, a display name and a retention
+default. The `token` is the identity — it lives in the production database, encrypted. So the question
+is always *"does the production server have the same device record?"*
+
+| You already… | Do this on the phone | Ledger |
+| --- | --- | --- |
+| **A.** copied the trial `data\*` (catalog **and** `keys\`) to production, same URL later | nothing if the URL/port stays the same | kept |
+| **B.** copied the trial catalog, but production has a different URL/port | Onboarding → scan the **production** QR (same token, new URL) | cleared once, then every file is re-verified (no re-upload) |
+| **C.** started production with a **fresh** catalog | enrol the device again on production (**Devices → Enrol device**) and scan its QR (new token) | cleared; files are re-verified and re-uploaded where needed |
+| **D.** production runs on the same host/port with the same catalog | nothing | kept |
+
+Steps that apply to all cases:
+
+1. Server → **Settings**: verify `/healthz` is `200` and the NAS **Test connection** succeeds — a phone
+   only uploads when the server can write to the share.
+2. Generate the QR from the **production** UI. If you open the UI via `localhost`, the QR would contain
+   `http://localhost:5080`, which the phone cannot reach: the Devices page detects this and offers a
+   prefilled LAN address (**Use this address**), or set it in **Settings → Server address for Android
+   phones** (file fallback: `Server:PublicBaseUrl`). Browse the UI from the LAN IP as a third option.
+3. Phone → **Onboarding** → scan the QR. A snackbar confirms the enrolment; if the server or token
+   changed it also says that the sync history was reset.
+4. Dashboard → **Grant access** (if the production server is a different install on a new phone image)
+   → **Back up now** and watch the counters.
+5. Server → **Assets** should list the files (case A and B keep the rows; case C rebuilds them as the
+   phone re-verifies).
+
+**Case C details.** Because the phone re-uploads, the pipeline compares each file with what is already
+at the destination path: identical bytes are answered as `duplicate`, no second copy is created, and the
+missing catalog row is recorded ("Recovered existing file …"). So a fresh catalog on top of an existing
+archive heals itself — for the files the phones still have. Staging mappings repopulate the same way on
+their next pass.
+
+**Do not** just clear app data instead of re-enrolling: that loses the token as well, which is fine, but
+you must then scan a QR anyway.
+
+> Manual entry (Onboarding → *Enter the details manually*) is the way to change **only the URL**: paste
+> the same token from the server's QR. If you paste an old token against a fresh catalog you get
+> `401`, and **Rotate token** on the server is the fix.
 
 ## Freeing space
 

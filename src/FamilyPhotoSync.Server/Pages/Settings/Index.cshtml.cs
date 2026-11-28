@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using FamilyPhotoSync.Core.Options;
 using FamilyPhotoSync.Core.Services;
 using FamilyPhotoSync.Core.Storage;
+using FamilyPhotoSync.Server.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
@@ -42,7 +43,7 @@ public sealed class NasSettingsForm
 public sealed class SmtpSettingsForm
 {
     [Display(Name = "SMTP host")]
-    public string Host { get; set; } = string.Empty;
+    public string? Host { get; set; }
 
     [Range(1, 65535)]
     [Display(Name = "Port")]
@@ -55,7 +56,7 @@ public sealed class SmtpSettingsForm
     public bool UseSslOnConnect { get; set; }
 
     [Display(Name = "Username")]
-    public string Username { get; set; } = string.Empty;
+    public string? Username { get; set; }
 
     [Display(Name = "New password")]
     public string? NewPassword { get; set; }
@@ -64,18 +65,25 @@ public sealed class SmtpSettingsForm
     public bool ClearPassword { get; set; }
 
     [Display(Name = "From address")]
-    public string FromAddress { get; set; } = string.Empty;
+    public string? FromAddress { get; set; }
 
     [Display(Name = "From display name")]
-    public string FromDisplayName { get; set; } = "FamilyPhotoSync";
+    public string? FromDisplayName { get; set; }
 
     [Display(Name = "Recipients")]
-    public string ToAddresses { get; set; } = string.Empty;
+    public string? ToAddresses { get; set; }
+}
+
+public sealed class ServerUrlForm
+{
+    [Display(Name = "Public base URL (used in QR codes)")]
+    public string? Url { get; set; }
 }
 
 public sealed class SettingsIndexModel(
     INasSettingsProvider nasSettings,
     ISmtpSettingsProvider smtpSettings,
+    IServerUrlSettingsProvider serverUrls,
     INasMonitorService nasMonitor,
     IDigestService digestService,
     IOptionsMonitor<AssetStorageOptions> storageOptions,
@@ -83,13 +91,16 @@ public sealed class SettingsIndexModel(
     IOptionsMonitor<DigestOptions> digestOptions,
     IOptionsMonitor<AndroidClientPolicyOptions> clientPolicy,
     IOptionsMonitor<ServerOptions> serverOptions,
+    IConfiguration configuration,
     IActivityLog activityLog) : PageModel
 {
-    [BindProperty]
+    // Not [BindProperty]: each handler binds only its own form, so a SMTP post can never be
+    // rejected by an empty NAS form (and vice versa).
     public NasSettingsForm Nas { get; set; } = new();
 
-    [BindProperty]
     public SmtpSettingsForm Smtp { get; set; } = new();
+
+    public ServerUrlForm ServerUrl { get; set; } = new();
 
     public bool NasHasPassword { get; private set; }
 
@@ -98,6 +109,16 @@ public sealed class SettingsIndexModel(
     public string ShareRoot { get; private set; } = string.Empty;
 
     public string? NasValidationError { get; private set; }
+
+    /// <summary>Address currently written into onboarding QR codes.</summary>
+    public string EffectiveServerUrl { get; private set; } = string.Empty;
+
+    public bool EffectiveServerUrlIsLoopback { get; private set; }
+
+    public IReadOnlyList<string> SuggestedServerUrls { get; private set; } = [];
+
+    /// <summary>Where Kestrel listens (shown for reference, changed in appsettings.json).</summary>
+    public string ListenUrl { get; private set; } = string.Empty;
 
     public string MaskedSecret => Core.Security.SecretMask.Masked;
 
@@ -113,14 +134,53 @@ public sealed class SettingsIndexModel(
 
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
-        await LoadAsync(cancellationToken);
+        await LoadNasAsync(cancellationToken, fillForm: true);
+        await LoadSmtpAsync(cancellationToken, fillForm: true);
+        await LoadServerUrlAsync(cancellationToken, fillForm: true);
+    }
+
+    public async Task<IActionResult> OnPostSaveServerUrlAsync(CancellationToken cancellationToken)
+    {
+        ServerUrl = new ServerUrlForm();
+        await TryUpdateModelAsync(ServerUrl, nameof(ServerUrl));
+
+        var normalised = ServerUrlSettingsProvider.Normalize(ServerUrl.Url);
+        if (normalised is not null &&
+            (!Uri.TryCreate(normalised, UriKind.Absolute, out var uri) ||
+             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)))
+        {
+            ModelState.AddModelError(
+                "ServerUrl.Url",
+                "Enter an absolute http(s) URL, for example http://192.168.1.50:5080 (or leave it empty).");
+        }
+
+        if (!ModelState.IsValid)
+        {
+            await LoadNasAsync(cancellationToken, fillForm: true);
+            await LoadSmtpAsync(cancellationToken, fillForm: true);
+            await LoadServerUrlAsync(cancellationToken, fillForm: false);
+            return Page();
+        }
+
+        await serverUrls.SavePublicBaseUrlAsync(normalised, cancellationToken);
+
+        TempData["StatusMessage"] = normalised is null
+            ? "QR codes now use the address you open the UI with."
+            : $"QR codes now advertise {normalised}.";
+
+        return RedirectToPage();
     }
 
     public async Task<IActionResult> OnPostSaveNasAsync(CancellationToken cancellationToken)
     {
+        Nas = new NasSettingsForm();
+        await TryUpdateModelAsync(Nas, nameof(Nas));
+
         if (!ModelState.IsValid)
         {
-            await LoadAsync(cancellationToken);
+            await LoadNasAsync(cancellationToken, fillForm: false);
+            await LoadSmtpAsync(cancellationToken, fillForm: true);
+            await LoadServerUrlAsync(cancellationToken, fillForm: true);
             return Page();
         }
 
@@ -158,6 +218,9 @@ public sealed class SettingsIndexModel(
 
     public async Task<IActionResult> OnPostSaveSmtpAsync(CancellationToken cancellationToken)
     {
+        Smtp = new SmtpSettingsForm();
+        await TryUpdateModelAsync(Smtp, nameof(Smtp));
+
         if (!string.IsNullOrWhiteSpace(Smtp.FromAddress) && !new EmailAddressAttribute().IsValid(Smtp.FromAddress))
         {
             ModelState.AddModelError("Smtp.FromAddress", "Enter a valid e-mail address.");
@@ -165,7 +228,9 @@ public sealed class SettingsIndexModel(
 
         if (!ModelState.IsValid)
         {
-            await LoadAsync(cancellationToken);
+            await LoadNasAsync(cancellationToken, fillForm: true);
+            await LoadSmtpAsync(cancellationToken, fillForm: false);
+            await LoadServerUrlAsync(cancellationToken, fillForm: true);
             return Page();
         }
 
@@ -203,12 +268,40 @@ public sealed class SettingsIndexModel(
         return RedirectToPage();
     }
 
-    private async Task LoadAsync(CancellationToken cancellationToken)
+    private async Task LoadServerUrlAsync(CancellationToken cancellationToken, bool fillForm)
+    {
+        var fromDatabase = await serverUrls.GetPublicBaseUrlAsync(cancellationToken);
+        var fromConfiguration = ServerUrlSettingsProvider.Normalize(serverOptions.CurrentValue.PublicBaseUrl);
+
+        ListenUrl = configuration["Kestrel:Endpoints:Http:Url"] ?? "http://0.0.0.0:5080";
+
+        var effective = fromDatabase ?? fromConfiguration ?? $"{Request.Scheme}://{Request.Host}";
+        EffectiveServerUrl = effective;
+        EffectiveServerUrlIsLoopback = LocalNetwork.IsLoopback(effective);
+
+        SuggestedServerUrls = EffectiveServerUrlIsLoopback
+            ? LocalNetwork.GetLanBaseUrls(Uri.TryCreate(effective, UriKind.Absolute, out var uri) && uri.Port > 0 ? uri.Port : 5080)
+            : [];
+
+        if (!fillForm)
+        {
+            return;
+        }
+
+        ServerUrl = new ServerUrlForm { Url = fromDatabase };
+    }
+
+    private async Task LoadNasAsync(CancellationToken cancellationToken, bool fillForm)
     {
         var nasView = await nasSettings.GetViewAsync(cancellationToken);
         NasHasPassword = nasView.HasPassword;
         ShareRoot = nasView.ShareRoot;
         NasValidationError = nasView.ValidationError;
+
+        if (!fillForm)
+        {
+            return;
+        }
 
         Nas = new NasSettingsForm
         {
@@ -219,9 +312,17 @@ public sealed class SettingsIndexModel(
             ReconnectOnFailure = nasView.ReconnectOnFailure,
             HealthCheckIntervalMinutes = nasView.HealthCheckIntervalMinutes
         };
+    }
 
+    private async Task LoadSmtpAsync(CancellationToken cancellationToken, bool fillForm)
+    {
         var smtpView = await smtpSettings.GetViewAsync(cancellationToken);
         SmtpHasPassword = smtpView.HasPassword;
+
+        if (!fillForm)
+        {
+            return;
+        }
 
         Smtp = new SmtpSettingsForm
         {

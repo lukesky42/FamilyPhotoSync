@@ -28,6 +28,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IAppSettingsStore, AppSettingsStore>();
         services.AddSingleton<INasSettingsProvider, NasSettingsProvider>();
         services.AddSingleton<ISmtpSettingsProvider, SmtpSettingsProvider>();
+        services.AddSingleton<IServerUrlSettingsProvider, ServerUrlSettingsProvider>();
         services.AddSingleton<IActivityLog, ActivityLog>();
 
         services.AddSingleton<IMediaDateResolver, MediaDateResolver>();

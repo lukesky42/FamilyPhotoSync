@@ -48,10 +48,11 @@ The name is preserved. Only a collision changes it.
 9. **Resolve the destination name**:
    - path free → use `{OriginalFileName}`;
    - path exists and its **content hash equals** the uploaded hash → the exact file is already there:
-     delete the `.tmp`, return `Duplicate`;
+     delete the `.tmp`, **record the missing catalog row** ("Recovered existing file …") and return
+     `Duplicate`;
    - path exists with different content → `{stem}_{hash6}{ext}`, then `{stem}_{hash6}-{n}{ext}`
-     (`n` = 2…999), then a GUID suffix as a last resort. The client is told via
-     `"renamedForCollision": true`.
+     (`n` = 2…999), each candidate also content-compared before use, then a GUID suffix as a last
+     resort. The client is told via `"renamedForCollision": true`.
 10. **Atomic commit** — `File.Move(tmp, destination, overwrite: false)` with up to 4 attempts
     (150/300/450 ms) for transient SMB errors.
 11. **Record** — insert `SyncedAsset` (hash, names, relative path, full path, size, media kind, capture
@@ -126,6 +127,7 @@ client is trusted for its own media.
 | `IMG_0002.jpg` uploaded, then different bytes with the same name | `IMG_0002_83481d.jpg`, both rows, `renamedForCollision = true` |
 | Same bytes uploaded under a new name (`copy.jpg`) | `Duplicate` (catalog is keyed by label + hash) |
 | Same bytes from a *different* label | stored (labels are independent archives) |
+| Catalog wiped, same NAS, phones re-run | each file is `Duplicate`, no new bytes on the NAS, and the catalog rows are recreated |
 | File with no EXIF and no client date, created 2026‑03‑05 | `2026/03/05/{Label}/…`, `FileCreated` |
 | Photo taken 2026‑11‑28 23:50, uploaded 2026‑11‑29 | `2026/11/28/…` |
 | `..\..\evil.jpg` in `X-File-Name` | sanitised to `evil.jpg` inside the label folder |

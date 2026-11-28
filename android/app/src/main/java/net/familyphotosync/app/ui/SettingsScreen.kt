@@ -65,6 +65,15 @@ fun SettingsScreen(viewModel: MainViewModel) {
             }
         }
 
+        if (viewModel.config != null) {
+            Text(
+                "Un-enrol removes the server settings and the local sync history, so the next enrolment " +
+                    "verifies every file again. Archived files are never touched.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         Card {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("About", style = MaterialTheme.typography.titleMedium)

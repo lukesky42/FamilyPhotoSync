@@ -79,6 +79,9 @@
                 <button type="submit" class="btn btn-primary">Save NAS settings</button>
                 <button type="submit" class="btn" formaction="?handler=TestNas" formmethod="post">Test connection</button>
             </div>
+            <p class="help" style="margin-top: .6rem;">
+                <strong>Test connection</strong> uses the <em>saved</em> settings — press <strong>Save NAS settings</strong> first.
+            </p>
         </form>
     </section>
 
@@ -151,6 +154,10 @@
                 <button type="submit" class="btn btn-primary">Save SMTP settings</button>
                 <button type="submit" class="btn" formaction="?handler=TestSmtp" formmethod="post">Send test e-mail</button>
             </div>
+            <p class="help" style="margin-top: .6rem;">
+                Both forms save independently. <strong>Send test e-mail</strong> uses the <em>saved</em> settings —
+                press <strong>Save SMTP settings</strong> first.
+            </p>
         </form>
     </section>
 </div>
@@ -201,12 +208,57 @@
                     <td>SHA-256 header</td>
                     <td><strong>@(Model.ClientPolicy.RequireSha256Header ? "required" : "optional")</strong></td>
                 </tr>
-                <tr>
-                    <td>Server URL for QR codes</td>
-                    <td class="mono">@(string.IsNullOrWhiteSpace(Model.Server.PublicBaseUrl) ? "derived from the request" : Model.Server.PublicBaseUrl)</td>
-                </tr>
             </tbody>
         </table>
-        <p class="hint" style="margin-top: .75rem;">Edit <span class="mono">appsettings.json → AndroidClientPolicy / Server</span> to change these values.</p>
+        <p class="hint" style="margin-top: .75rem;">Edit <span class="mono">appsettings.json → AndroidClientPolicy</span> to change these values.</p>
     </section>
 </div>
+
+<section class="card" style="max-width: 860px;">
+    <h2>Server address for Android phones</h2>
+    <p class="subtitle" style="margin-bottom: .75rem;">
+        The onboarding QR code contains this URL. If it is empty, the address you opened the UI with is used —
+        so generating a QR from <span class="mono">localhost</span> produces a URL the phones cannot reach.
+    </p>
+
+    <table style="margin-bottom: .9rem;">
+        <tbody>
+            <tr>
+                <td>Kestrel listens on</td>
+                <td class="mono">@Model.ListenUrl</td>
+            </tr>
+            <tr>
+                <td>Used in QR codes</td>
+                <td>
+                    <span class="mono">@Model.EffectiveServerUrl</span>
+                    @if (Model.EffectiveServerUrlIsLoopback)
+                    {
+                        <span class="badge badge-error">not reachable from a phone</span>
+                    }
+                </td>
+            </tr>
+            @if (Model.SuggestedServerUrls.Count > 0)
+            {
+                <tr>
+                    <td>Detected LAN addresses</td>
+                    <td class="mono">@string.Join("  ", Model.SuggestedServerUrls)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    <form method="post" asp-page-handler="SaveServerUrl">
+        <div class="field">
+            <label asp-for="ServerUrl.Url"></label>
+            <input asp-for="ServerUrl.Url" placeholder="http://192.168.1.50:5080" />
+            <span class="help">Leave empty to use the address the UI is opened with. Use <span class="mono">https://…</span> when a reverse proxy terminates TLS.</span>
+            <span class="validation-error" asp-validation-for="ServerUrl.Url"></span>
+        </div>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save server address</button>
+        </div>
+        <p class="help" style="margin-top: .6rem;">
+            To change where the server <em>listens</em>, edit <span class="mono">appsettings.json → Kestrel:Endpoints:Http:Url</span> and restart.
+        </p>
+    </form>
+</section>

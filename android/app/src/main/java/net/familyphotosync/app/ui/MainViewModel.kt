@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.familyphotosync.app.data.EnrolmentPolicy
 import net.familyphotosync.app.data.OnboardingPayload
 import net.familyphotosync.app.data.ServerConfig
 import net.familyphotosync.app.data.SyncPreferences
@@ -93,39 +94,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        prefs.config = ServerConfig(
-            deviceName = payload.name,
-            serverUrl = payload.url.trimEnd('/'),
-            token = payload.token,
-            retentionDays = payload.retentionDays ?: 14,
-            preferredSyncHour = 2,
+        applyEnrolment(
+            ServerConfig(
+                deviceName = payload.name,
+                serverUrl = payload.url,
+                token = payload.token,
+                retentionDays = payload.retentionDays ?: 14,
+                preferredSyncHour = 2,
+            ),
+            "Enrolled as ${payload.name}.",
         )
-        prefs.lastError = null
-
-        SyncScheduler.schedule(getApplication(), 2)
-        notice = "Enrolled as ${payload.name}."
-        refresh()
     }
 
     fun enrolManually(serverUrl: String, token: String, deviceName: String, retentionDays: Int) {
-        prefs.config = ServerConfig(
-            deviceName = deviceName.trim().ifBlank { "AndroidPhone" },
-            serverUrl = serverUrl.trim().trimEnd('/'),
-            token = token.trim(),
-            retentionDays = retentionDays.coerceAtLeast(0),
-            preferredSyncHour = 2,
+        val name = deviceName.trim().ifBlank { "AndroidPhone" }
+
+        applyEnrolment(
+            ServerConfig(
+                deviceName = name,
+                serverUrl = serverUrl.trim(),
+                token = token.trim(),
+                retentionDays = retentionDays.coerceAtLeast(0),
+                preferredSyncHour = 2,
+            ),
+            "Enrolled as $name.",
         )
+    }
+
+    /**
+     * Re-pointing the phone at another server (or another device record) invalidates the local
+     * ledger: without this the client would skip every file as "already backed up" on a server
+     * that has never seen them.
+     */
+    private fun applyEnrolment(next: ServerConfig, successMessage: String) {
+        val normalised = next.copy(serverUrl = next.serverUrl.trimEnd('/'))
+        val previous = prefs.config
+        val resetHistory = EnrolmentPolicy.shouldResetHistory(previous, normalised)
+
+        if (resetHistory) {
+            prefs.forgetAllVerified()
+        }
+
+        prefs.config = normalised
         prefs.lastError = null
 
-        SyncScheduler.schedule(getApplication(), 2)
-        notice = "Enrolled as ${deviceName.trim().ifBlank { "AndroidPhone" }}."
+        SyncScheduler.schedule(getApplication(), normalised.preferredSyncHour)
+
+        notice = if (resetHistory) {
+            "$successMessage Different server or token detected — sync history reset, every file will be verified again."
+        } else {
+            successMessage
+        }
+
         refresh()
     }
 
     fun forgetEnrolment() {
         prefs.clearConfig()
+        prefs.forgetAllVerified()
         prefs.lastError = null
-        notice = "This phone was un-enrolled."
+        notice = "This phone was un-enrolled and its sync history was cleared."
         refresh()
     }
 

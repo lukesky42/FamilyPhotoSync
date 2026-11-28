@@ -31,7 +31,13 @@ if (OperatingSystem.IsWindows())
 {
     // Encrypt the key ring itself; without this the keys protecting the SMB/SMTP secrets
     // would sit in plain text on the local disk (spec §2.1).
-    builder.Services.AddDataProtection().ProtectKeysWithDpapi();
+    var keyScope = builder.Configuration
+        .GetSection(ServerOptions.SectionName)
+        .Get<ServerOptions>()?
+        .DataProtectionKeyScope;
+
+    var protectToLocalMachine = string.Equals(keyScope, "LocalMachine", StringComparison.OrdinalIgnoreCase);
+    builder.Services.AddDataProtection().ProtectKeysWithDpapi(protectToLocalMachine);
 }
 
 builder.Services.AddOptions<KeyManagementOptions>().Configure<AppPaths, ILoggerFactory>((options, paths, loggerFactory) =>

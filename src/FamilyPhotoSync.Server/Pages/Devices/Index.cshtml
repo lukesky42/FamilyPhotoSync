@@ -15,6 +15,42 @@
     </div>
 </div>
 
+@if (Model.ServerUrlIsLoopback)
+{
+    <section class="card">
+        <h2>Phones cannot reach @Model.ServerUrl</h2>
+        <p class="subtitle" style="margin-bottom: .5rem;">
+            The QR code encodes the address you are browsing with. Enter your PC's LAN address so the
+            phones can connect:
+        </p>
+        <form method="post" asp-page-handler="SaveServerUrl" class="filters" style="margin-bottom: .5rem;">
+            <div class="field" style="min-width: 320px;">
+                <label for="publicBaseUrl">Public base URL (used in QR codes)</label>
+                <input id="publicBaseUrl" name="publicBaseUrl" type="text"
+                       value="@(Model.SuggestedServerUrls.FirstOrDefault() ?? string.Empty)"
+                       placeholder="http://192.168.1.50:5080" />
+                @if (Model.PublicBaseUrlError is not null)
+                {
+                    <span class="validation-error">@Model.PublicBaseUrlError</span>
+                }
+            </div>
+            <button type="submit" class="btn btn-primary">Use this address</button>
+        </form>
+        @if (Model.SuggestedServerUrls.Count > 1)
+        {
+            <p class="subtitle">Detected LAN addresses: <span class="mono">@string.Join("  ", Model.SuggestedServerUrls)</span></p>
+        }
+        <p class="subtitle">You can also change it later in <a asp-page="/Settings/Index">Settings</a>.</p>
+    </section>
+}
+else
+{
+    <p class="subtitle" style="margin-bottom: 1rem;">
+        QR server URL: <span class="mono">@Model.ServerUrl</span>
+        · <a asp-page="/Settings/Index">change</a>
+    </p>
+}
+
 @if (Model.QrDevice is not null)
 {
     <section class="card">

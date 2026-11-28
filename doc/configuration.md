@@ -22,6 +22,7 @@ The default environment for a published service is `Production`; `dotnet run` in
   "Server": {
     "DatabaseDirectory": "",            // empty => %ProgramData%\FamilyPhotoSync\data
     "DataProtectionKeyDirectory": "",   // empty => %ProgramData%\FamilyPhotoSync\keys
+    "DataProtectionKeyScope": "CurrentUser",  // or "LocalMachine"
     "PublicBaseUrl": ""                 // empty => derived from the request (QR codes)
   },
 
@@ -88,7 +89,8 @@ The default environment for a published service is `Production`; `dotnet run` in
 | --- | --- | --- | --- |
 | `DatabaseDirectory` | path | `%ProgramData%\FamilyPhotoSync\data` on Windows | Folder for `FamilyPhotoSync.db`. Relative paths resolve against the content root. **Must be local storage**, never the SMB share (SQLite locking) |
 | `DataProtectionKeyDirectory` | path | `%ProgramData%\FamilyPhotoSync\keys` | Key ring encrypting the SMB/SMTP passwords and device tokens |
-| `PublicBaseUrl` | URL | *(empty)* | Base URL written into onboarding QR codes; empty derives it from the incoming request (`http://<host>:<port>`) |
+| `DataProtectionKeyScope` | `CurrentUser` \| `LocalMachine` | `CurrentUser` | DPAPI scope that protects the key ring (Windows). Use `LocalMachine` if the same catalog+keys must be readable by a different account than the one that created them (e.g. `dotnet run` → Windows service) |
+| `PublicBaseUrl` | URL | *(empty)* | Base URL written into onboarding QR codes. Empty = derived from the request host, i.e. **whatever address you browsed with** — generating a QR from `localhost` yields a URL the phones cannot reach. Editable without a restart in **Settings → Server address for Android phones** (also offered inline on the Devices page when it detects a loopback address); the UI value overrides this file |
 
 Both directories are created on startup; changing them requires a restart.
 
@@ -206,16 +208,21 @@ override `appsettings.json`; deleting the row falls back to the file again.
 | `NasSmb.HealthCheckIntervalMinutes` | Health check interval |
 | `Smtp.Host`, `Smtp.Port`, `Smtp.UseStartTls`, `Smtp.UseSslOnConnect`, `Smtp.Username`, `Smtp.FromAddress`, `Smtp.FromDisplayName`, `Smtp.ToAddresses` | SMTP form |
 | `Smtp.PasswordProtected` | SMTP password (encrypted) |
+| `Server.PublicBaseUrl` | Server address used in QR codes (Settings → *Server address for Android phones*) |
 
 Passwords are never returned: the UI shows the mask `••••••••` and an empty password field means
 "keep the stored value".
+
+The two Settings forms are **independent**: each one validates and saves only its own fields, so
+saving SMTP never rewrites the NAS block (and vice versa).
 
 ## Which changes need a restart
 
 | Change | Effect |
 | --- | --- |
 | `Kestrel:*` | restart |
-| `Server:DatabaseDirectory`, `Server:DataProtectionKeyDirectory` | restart (applied at startup) |
+| `Server:DatabaseDirectory`, `Server:DataProtectionKeyDirectory`, `Server:DataProtectionKeyScope` | restart (applied at startup) |
+| `Server:PublicBaseUrl` | immediately when saved in the UI; file edits are picked up on the next request (the UI value still wins) |
 | `StagingIngest:PollingIntervalSeconds` / `FileSettleDelaySeconds` / `MaxFilesPerPass` / `AllowedExtensions` | next pass (file watcher reloads `appsettings.json`) |
 | `AndroidClientPolicy:*`, `Digest:*`, `AssetStorage:*` | picked up on next use |
 | `NasSmbPolicy:*` bootstrap values | only used until a UI value is stored |

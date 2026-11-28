@@ -25,6 +25,9 @@ public static class SettingKeys
     public const string SmtpFromAddress = "Smtp.FromAddress";
     public const string SmtpFromDisplayName = "Smtp.FromDisplayName";
     public const string SmtpToAddresses = "Smtp.ToAddresses";
+
+    /// <summary>Base URL written into onboarding QR codes (optional; empty = derive from the request).</summary>
+    public const string ServerPublicBaseUrl = "Server.PublicBaseUrl";
 }
 
 /// <summary>Masked view model of the NAS settings for the Web Admin UI.</summary>
@@ -200,16 +203,16 @@ public interface ISmtpSettingsProvider
 }
 
 public sealed record SmtpSettingsUpdate(
-    string Host,
+    string? Host,
     int Port,
     bool UseStartTls,
     bool UseSslOnConnect,
-    string Username,
+    string? Username,
     string? NewPassword,
     bool ClearPassword,
-    string FromAddress,
-    string FromDisplayName,
-    string ToAddresses);
+    string? FromAddress,
+    string? FromDisplayName,
+    string? ToAddresses);
 
 public sealed class SmtpSettingsProvider(
     IAppSettingsStore store,
@@ -300,15 +303,17 @@ public sealed class SmtpSettingsProvider(
     {
         var values = new Dictionary<string, string?>
         {
-            [SettingKeys.SmtpHost] = update.Host.Trim(),
+            [SettingKeys.SmtpHost] = (update.Host ?? string.Empty).Trim(),
             [SettingKeys.SmtpPort] = Math.Clamp(update.Port, 1, 65535).ToString(),
             [SettingKeys.SmtpUseStartTls] = update.UseStartTls ? "true" : "false",
             [SettingKeys.SmtpUseSslOnConnect] = update.UseSslOnConnect ? "true" : "false",
             [SettingKeys.SmtpUsername] = string.IsNullOrWhiteSpace(update.Username) ? null : update.Username.Trim(),
-            [SettingKeys.SmtpFromAddress] = update.FromAddress.Trim(),
-            [SettingKeys.SmtpFromDisplayName] = update.FromDisplayName.Trim(),
+            [SettingKeys.SmtpFromAddress] = (update.FromAddress ?? string.Empty).Trim(),
+            [SettingKeys.SmtpFromDisplayName] = string.IsNullOrWhiteSpace(update.FromDisplayName)
+                ? "FamilyPhotoSync"
+                : update.FromDisplayName.Trim(),
             [SettingKeys.SmtpToAddresses] = string.Join(';',
-                update.ToAddresses.Split([';', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                (update.ToAddresses ?? string.Empty).Split([';', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         };
 
         if (update.ClearPassword)

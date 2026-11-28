@@ -74,7 +74,10 @@ user (`chmod 700`).
 
 ## Network
 
-- Kestrel listens on `http://0.0.0.0:5080` (config `Kestrel:Endpoints:Http:Url`).
+- Kestrel listens on `http://0.0.0.0:5080` (config `Kestrel:Endpoints:Http:Url`). That is the **bind**
+  address; the address phone QR codes advertise is separate and lives in **Settings → Server address
+  for Android phones** (`Server:PublicBaseUrl` as file fallback). `0.0.0.0` is what makes the UI and the
+  API reachable from the phones at all.
 - Open the port for the private LAN only:
 
   ```powershell
@@ -97,6 +100,71 @@ The catalog and key ring are outside the publish folder, so publishing never tou
 
 Rolling back a migration is not supported by the app: to downgrade, restore the database file from
 backup (see below).
+
+## Keeping settings when moving from a local run to the service
+
+Everything saved in the UI lives **in the SQLite catalog**, not in `appsettings.json`, and the
+encrypted secrets are tied to the Data Protection key ring. A `dotnet run` uses
+`src\FamilyPhotoSync.Server\data\` while the service uses `%ProgramData%\FamilyPhotoSync\` — so by
+default a fresh service starts with an empty catalog.
+
+Pick one of these:
+
+**A. Same storage folder for both (recommended)** — configure absolute paths once, so the trial run
+and the service share one catalog:
+
+```jsonc
+// appsettings.json (or appsettings.Production.json next to the published exe)
+{
+  "Server": {
+    "DatabaseDirectory": "C:\\FamilyPhotoSync\\data",
+    "DataProtectionKeyDirectory": "C:\\FamilyPhotoSync\\keys"
+  }
+}
+```
+
+Grant the service account modify rights on `C:\FamilyPhotoSync`, and never run both instances at the
+same time (SQLite takes an exclusive writer lock).
+
+**B. Copy the folders once** — stop the app, then:
+
+```powershell
+$src = "C:\Development\FamilyPhotoSync\src\FamilyPhotoSync.Server\data"   # dev location
+$dst = "C:\Services\FamilyPhotoSyncData"                                   # or %ProgramData%\FamilyPhotoSync
+New-Item -ItemType Directory -Force $dst | Out-Null
+Copy-Item "$src\*" $dst -Recurse -Force     # FamilyPhotoSync.db*, keys\
+```
+
+Then point the service at `$dst` (`Server__DatabaseDirectory`, `Server__DataProtectionKeyDirectory`).
+
+### The account problem (and the fix)
+
+DPAPI `CurrentUser` scope (the default) binds the key ring to the **Windows account** that created it.
+`dotnet run` runs as you; the service usually runs as `LocalSystem` — so the copied keys would be
+unreadable: the log shows
+`The stored NAS password could not be decrypted. Re-enter it in the Web Admin UI.` and every phone
+starts getting `401`.
+
+Two options:
+
+| Option | How |
+| --- | --- |
+| Keep one account | Run the service under the same account you used for the trial (`sc.exe config FamilyPhotoSync obj= "DOMAIN\you" password= "…"`) |
+| Machine scope (recommended for a service) | Set `Server:DataProtectionKeyScope` to `LocalMachine` **before the first setup run**, so the key ring is machine-bound and any account with file access can use it |
+
+Changing the scope on an existing key ring does not re-encrypt it: delete the key ring files once,
+restart, and re-enter the NAS/SMTP passwords (device tokens are then invalid → **Rotate token** + re-scan
+on each phone).
+
+Quick check after switching: **Settings** should show `••••••••` in the password field (not
+`not set`) and **Activity** must not contain *could not be decrypted*.
+
+### Phones
+
+A phone only stores its server URL and device token, so it keeps working as long as production has the
+**same device record** (moved catalog) — otherwise re-enrol it. The full decision table, including the
+fresh-catalog case where the phone re-verifies and the archive heals itself, is in
+[android-client.md](./android-client.md#moving-a-phone-from-a-local-trial-to-production).
 
 ## Monitoring
 
@@ -157,9 +225,9 @@ re-enter the NAS and SMTP passwords in the UI; **every device token becomes inva
 | NAS password changed | Settings → new password → **Test connection** |
 | NAS rebooted / share dropped | Nothing: the health worker reconnects (`ReconnectOnFailure = true`). Verify with **Check NAS** |
 | `ERROR_SESSION_CREDENTIAL_CONFLICT (1219)` persists | On the PC: `net use \\192.168.1.50\FamilyPhotos /delete`, then **Test connection**. Restarting the service also drops the session |
-| Service account changed | Re-enter NAS and SMTP passwords in the UI (key ring is account-bound); re-scan phones |
-| Database corrupted/unreadable | Stop, move the `.db*` files aside, start (fresh catalog). Existing NAS files remain; re-ingestion dedups by content. Devices/mappings must be recreated |
-| Catalog lost but NAS intact | Same as above — files are not re-downloaded, but dedup history is gone: a re-upload becomes `Duplicate` only if the identical name+content is still at the destination |
+| Service account changed | Re-enter NAS and SMTP passwords in the UI (key ring is account-bound unless `DataProtectionKeyScope` is `LocalMachine`); re-scan phones |
+| Database corrupted/unreadable | Stop, move the `.db*` files aside, start (fresh catalog). Existing NAS files remain; re-running the phone apps (or the staging mappings) re-verifies them and rebuilds the rows without copying files (see below) |
+| Catalog lost but NAS intact | Same as above — the next phone pass or staging run records the files it finds at the destination ("Recovered existing file …"); delete a device/mapping only if you also want to re-enrol it |
 | Phone lost or stolen | Devices → **Delete** (or **Rotate token** if the phone is recovered) |
 | Wrong mapping deleted | Mappings → **New mapping** with the same source/label; the ledger rows are gone, so files still present in the source are re-checked once |
 | Digest not arriving | Settings → **Send test e-mail**; check host/port/TLS and `Digest:Enabled` |
