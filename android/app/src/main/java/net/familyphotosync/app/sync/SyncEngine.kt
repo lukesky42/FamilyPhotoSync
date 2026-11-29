@@ -2,6 +2,7 @@ package net.familyphotosync.app.sync
 
 import android.content.Context
 import net.familyphotosync.app.data.LocalPolicy
+import net.familyphotosync.app.data.ScanScope
 import net.familyphotosync.app.data.ServerConfig
 import net.familyphotosync.app.data.SyncLogEntry
 import net.familyphotosync.app.data.SyncLogKind
@@ -43,6 +44,7 @@ data class SyncOutcome(
     val error: String? = null,
     val summary: String = "",
     val deletableItems: List<MediaItem> = emptyList(),
+    val stopped: Boolean = false,
 )
 
 /**
@@ -60,7 +62,10 @@ class SyncEngine(
 ) {
     private val scanner = MediaStoreScanner(context.contentResolver)
 
-    suspend fun run(onProgress: (SyncProgress) -> Unit = {}): SyncOutcome {
+    suspend fun run(
+        onProgress: (SyncProgress) -> Unit = {},
+        control: SyncControl = SyncControl(),
+    ): SyncOutcome {
         val config = prefs.config
             ?: return SyncOutcome(false, error = "This phone is not enrolled yet. Scan the QR code from the server.")
 
@@ -69,6 +74,8 @@ class SyncEngine(
         var uploaded = 0
         var duplicated = 0
         var failed = 0
+        var total = 0
+        var processed = 0
 
         try {
             onProgress(SyncProgress(phase = "Contacting ${config.serverUrl}"))
@@ -94,7 +101,7 @@ class SyncEngine(
             onProgress(SyncProgress(phase = "Scanning device media"))
             val localPolicy = prefs.localPolicy
             val nowMs = System.currentTimeMillis()
-            val allItems = scanner.queryCandidates()
+            val allItems = scanner.queryCandidates(scope = localPolicy.scanScope)
             // Media older than the phone-side age cutoff is not even hashed or uploaded.
             val items = allItems.filter { localPolicy.shouldScan(it.dateTakenMs, nowMs) }
             scanned = items.size
@@ -106,7 +113,10 @@ class SyncEngine(
                 prefs.lastError = null
                 val deletable = deletableItems(allItems, retentionDays, localPolicy, nowMs)
                 val summary = when {
-                    allItems.isEmpty() -> "No photos or videos on this device."
+                    allItems.isEmpty() && localPolicy.scanScope == ScanScope.ALL_MEDIA ->
+                        "No photos or videos on this device."
+                    allItems.isEmpty() ->
+                        "No photos or videos found for '${localPolicy.scanScope.label}'."
                     scanned == 0 ->
                         "Nothing has been checked: every item is older than the " +
                             "${localPolicy.ignoreOlderThanDays} day ignore window."
@@ -124,9 +134,11 @@ class SyncEngine(
 
             val totalBytes = pending.sumOf { it.sizeBytes }
             var bytesDone = 0L
-            var processed = 0
+            total = pending.size
 
             for (item in pending) {
+                control.checkpoint()
+
                 val progress = SyncProgress(
                     phase = "Backing up",
                     total = pending.size,
@@ -145,30 +157,45 @@ class SyncEngine(
                     var reportedBytes = 0L
                     var reportedAt = 0L
 
-                    val remote = runCatching { api.verifyRemote(config, sha256) }.getOrNull()
+                    // A stop pressed while hashing must not start a needless upload.
+                    control.checkpoint()
+
+                    val remote = try {
+                        api.verifyRemote(config, sha256)
+                    } catch (ex: kotlinx.coroutines.CancellationException) {
+                        throw ex
+                    } catch (ex: Exception) {
+                        null
+                    }
+
+                    // Do not start a new upload when Stop arrived during the verify round-trip.
+                    control.checkpoint()
+
                     if (remote?.exists == true) {
                         prefs.markVerified(listOf(item.ledgerKey), System.currentTimeMillis())
                         duplicated++
                     } else {
-                        val response = api.upload(
-                            config = config,
-                            resolver = context.contentResolver,
-                            uri = item.uri,
-                            fileName = item.displayName,
-                            sizeBytes = item.sizeBytes,
-                            capturedAtLocal = item.captureDateLocal.format(SyncApiClient.CapturedAtFormat),
-                            sha256 = sha256,
-                            onProgress = { written ->
-                                // One notification update per 8 MB / 2 s keeps the foreground
-                                // notification cheap during multi-gigabyte video uploads.
-                                val now = System.currentTimeMillis()
-                                if (written - reportedBytes >= PROGRESS_STEP_BYTES || now - reportedAt >= PROGRESS_STEP_MS) {
-                                    reportedBytes = written
-                                    reportedAt = now
-                                    onProgress(progress.copy(bytesDone = bytesDone + written))
-                                }
-                            },
-                        )
+                        val response = control.cancellable {
+                            api.upload(
+                                config = config,
+                                resolver = context.contentResolver,
+                                uri = item.uri,
+                                fileName = item.displayName,
+                                sizeBytes = item.sizeBytes,
+                                capturedAtLocal = item.captureDateLocal.format(SyncApiClient.CapturedAtFormat),
+                                sha256 = sha256,
+                                onProgress = { written ->
+                                    // One notification update per 8 MB / 2 s keeps the foreground
+                                    // notification cheap during multi-gigabyte video uploads.
+                                    val now = System.currentTimeMillis()
+                                    if (written - reportedBytes >= PROGRESS_STEP_BYTES || now - reportedAt >= PROGRESS_STEP_MS) {
+                                        reportedBytes = written
+                                        reportedAt = now
+                                        onProgress(progress.copy(bytesDone = bytesDone + written))
+                                    }
+                                },
+                            )
+                        }
 
                         when (response.status) {
                             "stored", "duplicate" -> {
@@ -185,7 +212,12 @@ class SyncEngine(
                             }
                         }
                     }
+                } catch (ex: kotlinx.coroutines.CancellationException) {
+                    // SyncStoppedException is a CancellationException too; run() turns it into a
+                    // partial "stopped" outcome.
+                    throw ex
                 } catch (ex: ApiException) {
+                    if (control.isStopped) throw SyncStoppedException()
                     failed++
                     recordFailure(item = item, statusCode = ex.statusCode, message = FailureMessages.describe(ex))
                     if (ex.statusCode == 401) {
@@ -194,6 +226,7 @@ class SyncEngine(
                         throw ex
                     }
                 } catch (ex: Exception) {
+                    if (control.isStopped) throw SyncStoppedException()
                     failed++
                     recordFailure(item = item, statusCode = 0, message = FailureMessages.describe(ex))
                 }
@@ -235,11 +268,47 @@ class SyncEngine(
                 summary = summary,
                 deletableItems = deletableItems(allItems, retentionDays, localPolicy, nowMs),
             )
+        } catch (ex: SyncStoppedException) {
+            return stopped(scanned, total, processed, uploaded, duplicated, failed)
         } catch (ex: kotlinx.coroutines.CancellationException) {
             throw ex
         } catch (ex: Exception) {
             return fail(FailureMessages.describe(ex))
         }
+    }
+
+    /** Partial result for a pass the user stopped: no report email, but the ledger stays accurate. */
+    private fun stopped(
+        scanned: Int,
+        total: Int,
+        processed: Int,
+        uploaded: Int,
+        duplicated: Int,
+        failed: Int,
+    ): SyncOutcome {
+        val summary = buildString {
+            if (total <= 0) {
+                append("Stopped before any file was checked.")
+            } else {
+                append("Stopped after $processed of $total item(s)")
+                append(": $uploaded uploaded, $duplicated already archived")
+                if (failed > 0) append(", $failed failed")
+            }
+        }
+
+        prefs.lastRunSummary = summary
+        prefs.lastRunAtMs = System.currentTimeMillis()
+        prefs.lastError = null
+
+        return SyncOutcome(
+            success = false,
+            stopped = true,
+            scanned = scanned,
+            uploaded = uploaded,
+            duplicated = duplicated,
+            failed = failed,
+            summary = summary,
+        )
     }
 
     /**

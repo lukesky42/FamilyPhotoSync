@@ -178,10 +178,10 @@ posts `/api/sync/report` after each pass.
 
 ## 4. Install the Android app
 
-Build or obtain `app-debug.apk` ([android-client.md](./android-client.md#building)), then per phone:
+Build or obtain `FamilyPhotoSync.apk` ([android-client.md](./android-client.md#building)), then per phone:
 
 ```powershell
-adb install -r app-debug.apk
+adb install -r FamilyPhotoSync.apk
 ```
 
 Or copy the APK to the phone and open it (allow "install unknown apps" for the file manager).
@@ -197,9 +197,10 @@ Or copy the APK to the phone and open it (allow "install unknown apps" for the f
    turn it on only after the server-side schedule for this device is enabled (see
    [§3.3](#33-phones--devices)). With the switch off the phone only backs up when you press
    **Back up now** or **Queue**.
-6. Review **Settings → On this phone**: keep the newest 60 days (default), never delete files whose
-   name starts with `keep`, and optionally ignore media older than N days (off by default). These
-   rules live only on the phone.
+6. Review **Settings → On this phone**: **what to back up** (camera roll only by default — add
+   screenshots or *Everything* to include WhatsApp/other downloads), keep the newest 60 days
+   (default), never delete files whose name starts with `keep`, and optionally ignore media older
+   than N days (off by default). These rules live only on the phone.
 
 Repeat on all three phones. Each phone has its own token; disabling or rotating one does not affect
 the others.
@@ -254,6 +255,7 @@ that failed to upload is never touched. Both paths are also limited by the phone
 
 | Field | Default | Effect |
 | --- | --- | --- |
+| What to back up | `Camera roll only` | `Camera roll only` = everything under `DCIM` except Screenshots folders; `Camera roll + screenshots` adds `DCIM/Screenshots` and `Pictures/Screenshots`; `Everything` also takes WhatsApp and other downloads. Out-of-scope files are never scanned, uploaded or deleted |
 | Keep the newest photos for (days) | `60` | Verified copies younger than this are never deleted, even when the server retention is shorter. `0` removes the floor |
 | Keep prefix | `keep` | Files whose name starts with it are never deleted. Empty disables it |
 | Ignore media older than (days) | `-1` (off) | Older media is not scanned, hashed or uploaded at all |

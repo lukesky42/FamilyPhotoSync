@@ -45,6 +45,17 @@ android {
     }
 }
 
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            // Stable artifact name for scripts, sideloading and the docs.
+            (output as com.android.build.api.variant.impl.VariantOutputImpl)
+                .outputFileName
+                .set("FamilyPhotoSync.apk")
+        }
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
     implementation(composeBom)

@@ -7,11 +7,13 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.familyphotosync.app.data.EnrolmentPolicy
 import net.familyphotosync.app.data.LocalPolicy
 import net.familyphotosync.app.data.OnboardingPayload
+import net.familyphotosync.app.data.ScanScope
 import net.familyphotosync.app.data.ServerConfig
 import net.familyphotosync.app.data.SyncLogCodec
 import net.familyphotosync.app.data.SyncLogEntry
@@ -22,6 +24,7 @@ import net.familyphotosync.app.media.MediaItem
 import net.familyphotosync.app.media.MediaStoreScanner
 import net.familyphotosync.app.net.ApiException
 import net.familyphotosync.app.net.SyncApiClient
+import net.familyphotosync.app.sync.SyncControl
 import net.familyphotosync.app.sync.SyncEngine
 import net.familyphotosync.app.sync.SyncOutcome
 import net.familyphotosync.app.sync.SyncProgress
@@ -43,6 +46,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val scanner = MediaStoreScanner(application.contentResolver)
     private val json = Json { ignoreUnknownKeys = true }
 
+    private var syncJob: Job? = null
+    private var activeControl: SyncControl? = null
+
     var config by mutableStateOf(prefs.config)
         private set
 
@@ -63,6 +69,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     var syncState by mutableStateOf<SyncUiState>(SyncUiState.Idle)
+        private set
+
+    /** True while a running pass is holding at a file boundary after **Pause**. */
+    var paused by mutableStateOf(false)
         private set
 
     var deletable by mutableStateOf<List<MediaItem>>(emptyList())
@@ -98,7 +108,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val known = prefs.verifiedKeys()
                     // Manual cleanup only guarantees the phone keep window; server retention is
                     // about the automatic reminder.
-                    scanner.queryCandidates().filter {
+                    scanner.queryCandidates(scope = policy.scanScope).filter {
                         it.ledgerKey in known &&
                             policy.canDeleteFromDevice(it.displayName, it.dateTakenMs, nowMs, policy.keepDays)
                     }
@@ -111,7 +121,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Persists the phone-only retention rules. Parsing and validation stay here so the Settings
      * fields can stay plain text.
      */
-    fun saveLocalPolicy(skipPrefix: String, keepDays: String, ignoreOlderThanDays: String) {
+    fun saveLocalPolicy(
+        skipPrefix: String,
+        keepDays: String,
+        ignoreOlderThanDays: String,
+        scanScope: ScanScope,
+    ) {
         val keep = keepDays.trim().toIntOrNull()
         if (keep == null || keep < 0) {
             notice = "Keep days must be a whole number of days (0 or more)."
@@ -129,11 +144,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             skipPrefix = skipPrefix,
             keepDays = keep,
             ignoreOlderThanDays = cutoff,
+            scanScope = scanScope,
         ).normalized()
 
         prefs.localPolicy = updated
         notice = buildString {
-            append("On-device policy saved: keep the newest $keep day(s)")
+            append("On-device policy saved: back up ${updated.scanScope.label.lowercase()}")
+            append(", keep the newest $keep day(s)")
             if (updated.skipPrefix.isNotEmpty()) append(", never delete '${updated.skipPrefix}…' files")
             append(
                 if (updated.ignoreOlderThanDays < 0) {
@@ -291,25 +308,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        if (syncState is SyncUiState.Running) return
+        if (syncJob?.isActive == true || syncState is SyncUiState.Running) return
 
+        val control = SyncControl()
+        activeControl = control
+        paused = false
         syncState = SyncUiState.Running(SyncProgress(phase = "Starting backup"))
 
-        viewModelScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                SyncEngine(getApplication()).run { progress ->
-                    syncState = SyncUiState.Running(progress)
+        syncJob = viewModelScope.launch {
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    SyncEngine(getApplication()).run(
+                        onProgress = { progress -> syncState = SyncUiState.Running(progress) },
+                        control = control,
+                    )
                 }
-            }
 
-            syncState = if (outcome.success || outcome.error != null) {
-                SyncUiState.Finished(outcome)
-            } else {
-                SyncUiState.Failed(outcome.error ?: "Backup failed.")
+                syncState = when {
+                    outcome.stopped || outcome.success -> SyncUiState.Finished(outcome)
+                    outcome.error != null -> SyncUiState.Failed(outcome.error)
+                    else -> SyncUiState.Finished(outcome)
+                }
+            } finally {
+                activeControl = null
+                syncJob = null
+                paused = false
+                refresh()
             }
-
-            refresh()
         }
+    }
+
+    /** Lets the current file finish, then holds the pass until [resumeSync] or [stopSync]. */
+    fun pauseSync() {
+        val control = activeControl ?: return
+        control.pause()
+        paused = true
+    }
+
+    fun resumeSync() {
+        val control = activeControl ?: return
+        control.resume()
+        paused = false
+    }
+
+    /**
+     * Aborts the in-flight upload and ends the pass; any pass queued through WorkManager is
+     * cancelled too so nothing restarts in the background.
+     */
+    fun stopSync() {
+        val control = activeControl
+        paused = false
+        control?.stop()
+        SyncScheduler.cancelNow(getApplication())
+        notice = "Backup stopped."
     }
 
     fun scheduleBackgroundSync() {
@@ -369,6 +420,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Plain-text dump for the *Copy* button, using the phone's date/time format. */
     fun logText(timestamp: (Long) -> String): String = SyncLogCodec.dump(logEntries, timestamp)
+
+    override fun onCleared() {
+        // Leaving the app must abort an in-flight upload instead of finishing it headless.
+        activeControl?.stop()
+        super.onCleared()
+    }
 
     private fun OnboardingPayload.serverUrlBlank() = url.isBlank()
 }

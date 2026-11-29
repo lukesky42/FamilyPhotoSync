@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -14,6 +15,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,8 +25,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import net.familyphotosync.app.data.ScanScope
 import net.familyphotosync.app.data.ServerConfig
 import net.familyphotosync.app.work.SchedulePlanner
 import java.time.Duration
@@ -212,6 +216,7 @@ private fun LocalPolicyCard(viewModel: MainViewModel) {
     var prefix by remember(policy) { mutableStateOf(policy.skipPrefix) }
     var keepDays by remember(policy) { mutableStateOf(policy.keepDays.toString()) }
     var ignoreOlder by remember(policy) { mutableStateOf(policy.ignoreOlderThanDays.toString()) }
+    var scope by remember(policy) { mutableStateOf(policy.scanScope) }
 
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -221,6 +226,35 @@ private fun LocalPolicyCard(viewModel: MainViewModel) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            Text(
+                "What to back up",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            ScanScopeOptions.forEach { option ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = scope == option.scope,
+                            role = Role.RadioButton,
+                            onClick = { scope = option.scope },
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = scope == option.scope, onClick = null)
+                    Column(Modifier.padding(start = 4.dp)) {
+                        Text(option.title, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            option.hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = prefix,
@@ -258,7 +292,7 @@ private fun LocalPolicyCard(viewModel: MainViewModel) {
             )
 
             Button(
-                onClick = { viewModel.saveLocalPolicy(prefix, keepDays, ignoreOlder) },
+                onClick = { viewModel.saveLocalPolicy(prefix, keepDays, ignoreOlder, scope) },
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Save on-device policy")
@@ -266,6 +300,27 @@ private fun LocalPolicyCard(viewModel: MainViewModel) {
         }
     }
 }
+
+private data class ScanScopeOption(val scope: ScanScope, val title: String, val hint: String)
+
+private val ScanScopeOptions = listOf(
+    ScanScopeOption(
+        scope = ScanScope.CAMERA_ROLL,
+        title = "Camera roll only",
+        hint = "Everything under DCIM (what the camera app saves). Screenshots, WhatsApp " +
+            "and other downloads stay off the NAS.",
+    ),
+    ScanScopeOption(
+        scope = ScanScope.CAMERA_ROLL_AND_SCREENSHOTS,
+        title = "Camera roll + screenshots",
+        hint = "Also includes the Screenshots folders (DCIM/Screenshots, Pictures/Screenshots).",
+    ),
+    ScanScopeOption(
+        scope = ScanScope.ALL_MEDIA,
+        title = "Everything",
+        hint = "Every image and video MediaStore lists, including WhatsApp and other downloads.",
+    ),
+)
 
 @Composable
 private fun InfoRow(label: String, value: String) {

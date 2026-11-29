@@ -31,9 +31,9 @@ flowchart LR
 
 | Tab | Contents |
 | --- | --- |
-| **Dashboard** | Server + device name, confirmed-item count, automatic-backup state, permission banner, **Back up now**, **Queue**, live progress (phase, current file, n/total, uploaded/failed), **Delete verified copies** card (always visible), last-run summary/error with a link to the log when failures exist |
+| **Dashboard** | Server + device name, confirmed-item count, automatic-backup state, permission banner, **Back up now**, **Queue**, live progress (phase, current file, n/total, uploaded/failed), **Pause**/**Resume** and **Stop** while a pass runs, **Delete verified copies** card (always visible), last-run summary/error with a link to the log when failures exist |
 | **Onboarding** | QR scanner (camera permission on demand), manual entry (URL, device name, token, retention) |
-| **Settings** | Effective policy (device, server, retention, confirmed count), **NAS target path** editor with **Save NAS path** / **Use default**, **Automatic backup** switch with the server schedule and the next-run countdown, **On this phone** retention rules (keep prefix, keep window, ignore-older cutoff), **Queue background pass**, **Un-enrol**, About |
+| **Settings** | Effective policy (device, server, retention, confirmed count), **NAS target path** editor with **Save NAS path** / **Use default**, **Automatic backup** switch with the server schedule and the next-run countdown, **On this phone** rules (what to back up, keep prefix, keep window, ignore-older cutoff), **Queue background pass**, **Un-enrol**, About |
 | **Log** | Upload failures and passes that stopped early: file name, reason, HTTP status, size, when, how many attempts; **Copy** and **Clear** |
 
 ## Permissions
@@ -61,8 +61,12 @@ If media access is missing the worker stops immediately with the message
 3. `GET /api/sync/policy` → retention days, the per-device `schedule` and the device's
    `targetNasRoot`/`targetSubfolder`; when any changed they are persisted and the periodic work is
    re-enqueued if the schedule changed.
-4. Query `MediaStore` (images + videos, `IS_PENDING = 0`), oldest capture first, then drop items
-   older than the phone's *ignore media older than* cutoff (off by default).
+4. Query `MediaStore` (images + videos, `IS_PENDING = 0`) oldest capture first. The *what to back up*
+   scope from **Settings → On this phone** decides which folders are read at all: **Camera roll only**
+   (default, everything under `DCIM` except Screenshots folders), **Camera roll + screenshots**
+   (also `DCIM/Screenshots` and `Pictures/Screenshots`), or **Everything** (`RELATIVE_PATH`/
+   `_data` unfiltered, so WhatsApp and other downloads are included). Then drop items older than the
+   phone's *ignore media older than* cutoff (off by default).
 5. Skip ledger entries already known as verified.
 6. For each remaining item:
    - SHA-256 of the original stream;
@@ -82,6 +86,13 @@ If media access is missing the worker stops immediately with the message
 
 Progress is reported at most every 8 MB or 2 s during an upload to keep the notification cheap.
 
+**Pause / Stop.** The dashboard drives a [`SyncControl`](../android/app/src/main/java/net/familyphotosync/app/sync/SyncControl.kt)
+shared with the running pass. *Pause* is cooperative: the engine holds at the next item boundary, so
+the file in flight completes (and is ledgered) but nothing new starts. *Stop* sets a flag, cancels the
+active OkHttp call (so a multi-gigabyte upload ends immediately) and the engine returns a partial
+outcome — no report email is sent, but items verified before the stop stay verified. A one-shot pass
+queued through WorkManager is cancelled at the same time.
+
 ## Local state
 
 `SharedPreferences` file `family_photo_sync`:
@@ -92,7 +103,7 @@ Progress is reported at most every 8 MB or 2 s during an upload to keep the noti
 | `sync_log` | JSON array of upload-log entries (see [Upload log](#upload-log)), newest first, capped at 200 |
 | `verified_keys` | JSON set of `"<mediaId>:<dateTakenMs>"` confirmed by the server |
 | `verified_at` | JSON map key→epoch millis |
-| `local_policy` | JSON `LocalPolicy` (`skipPrefix`, `keepDays`, `ignoreOlderThanDays`) — phone-only retention rules |
+| `local_policy` | JSON `LocalPolicy` (`scanScope`, `skipPrefix`, `keepDays`, `ignoreOlderThanDays`) — phone-only scan and retention rules |
 | `last_summary`, `last_run_at`, `last_error` | Dashboard state |
 
 `"<mediaId>:<dateTakenMs>"` survives MediaStore re-indexing. The ledger is **not** a second catalog:
@@ -157,7 +168,7 @@ Automatic backups need **both** switches: the phone's own `automaticSyncEnabled`
 | `Application.onCreate` (enrolled only), after enrolment, after toggling the switch or after a policy change | `enqueueUniquePeriodicWork("family-photo-sync-periodic", UPDATE, interval)` with `interval` = 24 h (`Daily`) or 7 days (`Weekly`) and an initial delay computed by [`SchedulePlanner.nextRunDelayMillis`](../android/app/src/main/java/net/familyphotosync/app/work/SchedulePlanner.kt); constraints `UNMETERED` + `batteryNotLow` |
 | Phone switch off **or** server schedule disabled | `cancelUniqueWork("family-photo-sync-periodic")` — nothing runs automatically |
 | Dashboard **Queue** / Settings **Queue background pass** | `enqueueUniqueWork("family-photo-sync-now", KEEP)` with `NetworkType.CONNECTED` |
-| Dashboard **Back up now** | Runs in the UI's `ViewModel` with live progress (uses any network, stops if the app is destroyed — use **Queue** for unattended runs) |
+| Dashboard **Back up now** | Runs in the UI's `ViewModel` with live progress (uses any network, stops if the app is destroyed — use **Queue** for unattended runs). **Pause** finishes the current item and holds the rest until **Resume**; **Stop** aborts the in-flight upload, leaves already verified items in the ledger and also cancels a queued one-shot pass |
 | Dashboard **Delete verified copies** | Not scheduled at all: deletes every verified copy through one `MediaStore` confirmation |
 
 `SchedulePlanner` is pure Kotlin (no Android types) so the arithmetic is unit-tested:
@@ -221,6 +232,7 @@ Deletion is limited by the phone-only policy in **Settings → On this phone**. 
 
 | Field | Default | Effect |
 | --- | --- | --- |
+| **What to back up** | Camera roll only | `Camera roll only` scans everything under `DCIM` except Screenshots folders (the stock camera output); `Camera roll + screenshots` also includes `DCIM/Screenshots` and `Pictures/Screenshots`; `Everything` scans every image and video MediaStore lists, including WhatsApp and other downloads. Out-of-scope files are never hashed, uploaded or offered for deletion |
 | **Keep the newest photos for (days)** | `60` | A verified copy younger than this is never offered for deletion — the phone floor on top of the server retention. `0` removes the floor |
 | **Keep prefix** | `keep` | Files whose display name starts with this prefix (case-insensitive) are never deleted. Empty disables it |
 | **Ignore media older than (days)** | `-1` (off) | Media older than this is not scanned, hashed or uploaded at all. `-1`/blank disables the cutoff |
@@ -258,10 +270,10 @@ sdk.dir=C\:\\path\\to\\android-sdk
 
 ```powershell
 cd android
-.\gradlew.bat :app:assembleDebug          # app\build\outputs\apk\debug\app-debug.apk
-.\gradlew.bat :app:testDebugUnitTest      # 38 JVM tests
+.\gradlew.bat :app:assembleDebug          # app\build\outputs\apk\debug\FamilyPhotoSync.apk
+.\gradlew.bat :app:testDebugUnitTest      # 57 JVM tests
 .\gradlew.bat :app:lintDebug              # 0 errors required
-adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb install -r app\build\outputs\apk\debug\FamilyPhotoSync.apk
 ```
 
 Gradle/AGP/Kotlin: Gradle 8.14 (wrapper), AGP 8.9.2, Kotlin 2.1.10, Compose BOM 2025.02.00.

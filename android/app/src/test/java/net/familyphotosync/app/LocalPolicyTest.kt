@@ -2,6 +2,7 @@ package net.familyphotosync.app
 
 import kotlinx.serialization.json.Json
 import net.familyphotosync.app.data.LocalPolicy
+import net.familyphotosync.app.data.ScanScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -21,18 +22,29 @@ class LocalPolicyTest {
         assertEquals("keep", policy.skipPrefix)
         assertEquals(60, policy.keepDays)
         assertEquals(-1, policy.ignoreOlderThanDays)
+        assertEquals(ScanScope.CAMERA_ROLL, policy.scanScope)
     }
 
     @Test
     fun policy_survives_a_json_round_trip_and_missing_fields_use_defaults() {
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-        val policy = LocalPolicy(skipPrefix = "archived", keepDays = 30, ignoreOlderThanDays = 365)
+        val policy = LocalPolicy(
+            skipPrefix = "archived",
+            keepDays = 30,
+            ignoreOlderThanDays = 365,
+            scanScope = ScanScope.ALL_MEDIA,
+        )
 
         val raw = json.encodeToString(LocalPolicy.serializer(), policy)
         val restored = json.decodeFromString(LocalPolicy.serializer(), raw)
 
         assertEquals(policy, restored)
         assertEquals(LocalPolicy(), json.decodeFromString(LocalPolicy.serializer(), "{}"))
+        // Policies written by older builds have no scanScope and fall back to the camera roll.
+        assertEquals(
+            ScanScope.CAMERA_ROLL,
+            json.decodeFromString(LocalPolicy.serializer(), """{"skipPrefix":"keep","keepDays":60,"ignoreOlderThanDays":-1}""").scanScope,
+        )
     }
 
     @Test

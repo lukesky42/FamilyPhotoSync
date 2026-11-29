@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -122,20 +123,44 @@ private fun StatusCard(viewModel: MainViewModel) {
 private fun SyncButtons(viewModel: MainViewModel) {
     val running = viewModel.syncState is SyncUiState.Running
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        Button(
-            onClick = { viewModel.syncNow() },
-            enabled = !running && viewModel.config != null,
-            modifier = Modifier.weight(1f),
-        ) {
-            Text(if (running) "Backing up…" else "Back up now")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = { viewModel.syncNow() },
+                enabled = !running && viewModel.config != null,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(if (running) "Backing up…" else "Back up now")
+            }
+
+            OutlinedButton(
+                onClick = { viewModel.scheduleBackgroundSync() },
+                enabled = !running && viewModel.config != null,
+            ) {
+                Text("Queue")
+            }
         }
 
-        OutlinedButton(
-            onClick = { viewModel.scheduleBackgroundSync() },
-            enabled = viewModel.config != null,
-        ) {
-            Text("Queue")
+        if (running) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { if (viewModel.paused) viewModel.resumeSync() else viewModel.pauseSync() },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (viewModel.paused) "Resume" else "Pause")
+                }
+
+                Button(
+                    onClick = { viewModel.stopSync() },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Stop")
+                }
+            }
         }
     }
 }
@@ -145,14 +170,20 @@ private fun BackupProgress(viewModel: MainViewModel) {
     when (val state = viewModel.syncState) {
         is SyncUiState.Running -> {
             val progress = state.progress
+            val paused = viewModel.paused
             Card {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.padding(2.dp))
+                        if (!paused) {
+                            CircularProgressIndicator(modifier = Modifier.padding(2.dp))
+                        }
                         Column {
-                            Text(progress.phase, style = MaterialTheme.typography.titleSmall)
+                            Text(if (paused) "Paused" else progress.phase, style = MaterialTheme.typography.titleSmall)
                             Text(
-                                progress.currentFile ?: "Preparing",
+                                when {
+                                    paused -> "Finishing the current item — tap Resume to continue."
+                                    else -> progress.currentFile ?: "Preparing"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -174,9 +205,20 @@ private fun BackupProgress(viewModel: MainViewModel) {
 
         is SyncUiState.Finished -> {
             val outcome = state.outcome
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (outcome.stopped) {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    },
+                ),
+            ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Backup finished", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (outcome.stopped) "Backup stopped" else "Backup finished",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
                     Text(SyncUiStateFormatter.describe(outcome), style = MaterialTheme.typography.bodySmall)
                 }
             }

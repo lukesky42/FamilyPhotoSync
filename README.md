@@ -160,7 +160,7 @@ Requires JDK 17 and the Android SDK (platform 35, build-tools 35.0.0):
 ```powershell
 cd android
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/FamilyPhotoSync.apk
 ```
 
 `android/local.properties` (git-ignored) must point at the SDK:

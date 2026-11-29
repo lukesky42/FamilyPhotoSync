@@ -3,6 +3,7 @@ package net.familyphotosync.app.net
 import android.content.ContentResolver
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import net.familyphotosync.app.data.PolicyResponse
@@ -12,17 +13,21 @@ import net.familyphotosync.app.data.SyncSettingsRequest
 import net.familyphotosync.app.data.SyncSettingsResponse
 import net.familyphotosync.app.data.UploadResponse
 import net.familyphotosync.app.data.VerifyResponse
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okio.BufferedSink
 import java.io.IOException
 import java.security.MessageDigest
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resumeWithException
 
 class ApiException(message: String, val statusCode: Int = 0) : IOException(message)
 
@@ -145,20 +150,41 @@ class SyncApiClient(
         digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private inline fun <T> execute(request: Request, parse: (String) -> T): T {
-        client.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
+    private suspend fun <T> execute(request: Request, parse: (String) -> T): T =
+        suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
 
-            if (!response.isSuccessful) {
-                throw ApiException(
-                    "HTTP ${response.code} ${response.message}: ${text.take(300)}",
-                    response.code,
-                )
-            }
+            // A stop that landed before the request went out must not still put bytes on the wire.
+            if (!continuation.isActive) return@suspendCancellableCoroutine
 
-            return parse(text)
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        continuation.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use {
+                            continuation.resumeWith(
+                                runCatching {
+                                    val text = response.body?.string().orEmpty()
+
+                                    if (!response.isSuccessful) {
+                                        throw ApiException(
+                                            "HTTP ${response.code} ${response.message}: ${text.take(300)}",
+                                            response.code,
+                                        )
+                                    }
+
+                                    parse(text)
+                                },
+                            )
+                        }
+                    }
+                },
+            )
         }
-    }
 
     private fun requestBuilder(config: ServerConfig, path: String): Request.Builder =
         Request.Builder()
