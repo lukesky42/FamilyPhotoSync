@@ -1,103 +1,288 @@
 # FamilyPhotoSync
 
-Self-hosted photo and video backup for a household: three Android phones push original-quality
-media over Wi-Fi to a .NET 10 background service, and a desktop staging ingestor routes local
-folders (iCloud for Windows, Dropbox, camera imports) to the NAS. Both pipelines share the same
-atomic staging writer, SHA-256 deduplicator, `{YYYY}/{MM}/<target folder>` router, SQLite
-catalog, admin UI (application password), daily e-mail digest and a public gallery for browsing the
-archive from any browser. See [PROJECT_SPEC.md](./PROJECT_SPEC.md).
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)](https://dotnet.microsoft.com/)
+[![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84)](https://developer.android.com/)
 
-📚 **Full documentation: [doc/](./doc/README.md)** — [usage guide](./doc/usage.md),
+Self-hosted, local-first photo and video backup for a household. Three Android phones push
+original-quality media over your own Wi-Fi to a .NET 10 background service, and a desktop staging
+ingestor routes local folders (iCloud for Windows, Dropbox, camera imports) into the same archive on
+an SMB NAS. Both pipelines share one atomic staging writer, SHA-256 deduplication, a
+`{YYYY}/{MM}/<target folder>` router, a SQLite catalog, a password-protected Web Admin UI, a public
+NAS photo gallery, and daily SMTP e-mail reports.
+
+No cloud account, no subscription, no telemetry: the server binds to your LAN, keeps its catalog on
+local disk, and never talks to the internet on its own.
+
+**Full documentation: [doc/](./doc/README.md)** - [usage](./doc/usage.md),
 [configuration](./doc/configuration.md), [architecture](./doc/architecture.md),
-[API](./doc/server-api.md), [Android client](./doc/android-client.md), [operations](./doc/operations.md),
-[troubleshooting](./doc/troubleshooting.md).
+[API](./doc/server-api.md), [Android client](./doc/android-client.md), [storage pipeline](./doc/storage-pipeline.md),
+[operations](./doc/operations.md), [security](./doc/security.md), [troubleshooting](./doc/troubleshooting.md).
 
-## Status
+---
 
-| Area | State |
-| --- | --- |
-| .NET 10 service, SQLite catalog, SMB session manager | implemented |
-| EF Core migrations for the catalog | implemented |
-| Desktop staging ingestor (`StagingIngestWorker`) | implemented |
-| Android sync API + QR onboarding | implemented |
-| Per-device target folder + schedule (daily/weekly, server side) | implemented |
-| Monthly archive layout `{YYYY}/{MM}` | implemented (default; `Day` layout still available) |
-| Admin UI (Razor Pages, `http://0.0.0.0:5080`) behind an application password | implemented |
-| Public gallery with thumbnails, preview and download | implemented || Daily e-mail digest (MailKit) | implemented |
-| Kotlin Android client (`android/`, Compose + WorkManager) | implemented, APK builds, JVM tests + lint green |
+## Features
 
-## Layout
+### Server (.NET 10)
+
+- **Background service + Kestrel** on `http://0.0.0.0:5080`; runs as a Windows Service or under
+  `systemd` on Linux.
+- **Two ingest pipelines into one archive**: Android uploads (`/api/sync/upload`) and a polling
+  desktop staging ingestor over any number of configured folders.
+- **Win32 SMB session authentication** (`NasSmbPolicy`) with `WNetAddConnection2`, stale-session
+  recovery, and a periodic reachability/writability health check. Linux uses a `cifs` mount
+  (`NasSmbPolicy:LocalMountPath`).
+- **Atomic writes**: every file is streamed to a `.tmp` staging file while SHA-256 is computed,
+  verified, then committed in a single rename. Hash mismatches are rejected (`422`), duplicates are
+  detected by hash, and name collisions get a `_hash6` suffix.
+- **Date routing by EXIF/GPS/media date**: `{YYYY}/{MM}/{CustomTarget}` (or the optional
+  `{YYYY}/{MM}/{DD}` layout) with per-device and per-mapping target folders.
+- **SQLite catalog** with EF Core migrations on local disk (never on the SMB share).
+- **Password-protected Web Admin UI** (Razor Pages, single application password): dashboard, devices
+  with setup QR codes, staging mappings, NAS/SMTP settings, archive browser, activity log.
+- **Public photo gallery** (`/Gallery`) with month browsing, thumbnail preview and download - no
+  login, meant for the tablet in the living room.
+- **Daily SMTP digest and per-sync reports** through MailKit, with secrets encrypted at rest using
+  ASP.NET Core Data Protection.
+
+### Android client (Kotlin + Jetpack Compose)
+
+- **QR-code onboarding** (`CameraX` + ZXing) or manual entry; per-device token issued by the server.
+- **Server-configurable daily/weekly scheduling**, **disabled by default** and additionally gated by
+  an in-app switch.
+- **Manual backup / cleanup triggers**, plus a queued one-shot worker on Wi-Fi.
+- **Streaming uploads** with a custom OkHttp `RequestBody` (128 KB chunks), SHA-256 sent up front and
+  re-verified server side.
+- **In-app error log** (one line per failed file, capped at 200 entries, copy/clear).
+- **Silent retention cleanup** after uploads are verified, using `MANAGE_EXTERNAL_STORAGE` (Android 11+
+  otherwise falls back to a single batch delete dialog).
+- Original media via `MediaStore.setRequireOriginal()` on API 29+; works on Android 8.0 (API 26) and up.
+
+### Archive layout
 
 ```
-src/FamilyPhotoSync.Core      Domain, EF Core catalog, storage pipeline, SMB, settings, e-mail
-src/FamilyPhotoSync.Server    ASP.NET Core host: Razor Pages UI, Android API, background workers
-android/                      Kotlin client: Compose UI, WorkManager + foreground data-sync upload
-tests/FamilyPhotoSync.Tests   xUnit tests (pipeline, path rules, API integration)
-doc/                          full documentation (usage, configuration, architecture, API, ops…)
+\\NAS\FamilyPhotos\
+    2026\11\PhoneB\20261128_143210.jpg          <- Android, per-device target folder
+    2026\11\Family\Luca\IMG_4821.HEIC           <- staging mapping, nested target folder
+    2026\11\IMG_4821.HEIC                       <- device with an empty target folder
+    .staging\*.tmp                              <- in-flight writes, swept after 6 h
 ```
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A["3 Android phones<br/>scheduled Wi-Fi upload"] -->|"POST /api/sync/upload<br/>streamed + X-Sha256"| S
+    B["Desktop staging folders<br/>iCloud, Dropbox, camera"] -->|"StagingIngestWorker<br/>polling + settle delay"| S
+    S["AssetStorageService<br/>.tmp staging, hash verify, dedup, rename"] --> P{"ArchivePathBuilder<br/>YYYY/MM/target folder"}
+    P --> N["NAS share<br/>(SMB / UNC or cifs mount)"]
+    N --> C["SQLite catalog<br/>admin UI (password), digest, public gallery"]
+```
+
+| Component | Project | Purpose |
+| --- | --- | --- |
+| Core library | [`src/FamilyPhotoSync.Core`](./src/FamilyPhotoSync.Core) | Storage pipeline, EF Core catalog, SMB session, settings, e-mail |
+| Server | [`src/FamilyPhotoSync.Server`](./src/FamilyPhotoSync.Server) | ASP.NET Core host: Razor Pages admin UI, Android API, public gallery, background workers |
+| Android client | [`android`](./android) | Kotlin/Compose app: scheduled streaming uploads, QR onboarding, manual backup/cleanup, upload log |
+| Server tests | [`tests/FamilyPhotoSync.Tests`](./tests/FamilyPhotoSync.Tests) | xUnit: pipeline, path rules, API, admin pages, auth, gallery |
+| Client tests | [`android/app/src/test`](./android/app/src/test) | JVM tests: payload parsing, schedule arithmetic, ledger keys, retention policy |
 
 Key types:
 
-- [`AssetStorageService`](./src/FamilyPhotoSync.Core/Storage/AssetStorageService.cs) — `.staging`
-  write + streaming SHA-256, hash verification, dedup, collision rename, atomic commit.
-- [`ArchivePathBuilder`](./src/FamilyPhotoSync.Core/Storage/ArchivePathBuilder.cs) — month/day layout and
-  per-device target-folder validation.
-- [`ISmbSessionManager`](./src/FamilyPhotoSync.Core/Smb/ISmbSessionManager.cs) — `WNetAddConnection2`
-  credential binding with stale-session recovery; passwords are masked in `ToString()`.
-- [`StagingIngestRunner`](./src/FamilyPhotoSync.Core/Services/StagingIngestRunner.cs) — one pass
-  over all enabled mappings (settle delay, ledger, post-ingest action).
-- [`SyncApi`](./src/FamilyPhotoSync.Server/Api/SyncApi.cs) — Android upload/verify/policy/heartbeat.
-- [`AdminAuthRequirement`](./src/FamilyPhotoSync.Server/Infrastructure/AdminAuthRequirement.cs) — fallback
-  authorization policy that puts the whole admin UI behind `AdminAuth`.
-- [`ArchiveBrowser`](./src/FamilyPhotoSync.Server/Infrastructure/ArchiveBrowser.cs) / [`GalleryApi`](./src/FamilyPhotoSync.Server/Api/GalleryApi.cs)
-  — sandboxed NAS reads, thumbnails and downloads for the public gallery.
-- [`SyncEngine`](./android/app/src/main/java/net/familyphotosync/app/sync/SyncEngine.kt) — phone-side
-  policy → scan → hash/verify → streaming upload → ledger.
-- [`SchedulePlanner`](./android/app/src/main/java/net/familyphotosync/app/work/SchedulePlanner.kt) —
-  daily/weekly next-run arithmetic for the server-defined schedule.
-- [`QrScannerView`](./android/app/src/main/java/net/familyphotosync/app/ui/QrScannerView.kt) —
-  CameraX + ZXing onboarding.
+- [`AssetStorageService`](./src/FamilyPhotoSync.Core/Storage/AssetStorageService.cs) - `.staging`
+  write + streaming SHA-256, verification, dedup, collision rename, atomic commit.
+- [`ArchivePathBuilder`](./src/FamilyPhotoSync.Core/Storage/ArchivePathBuilder.cs) - month/day layout
+  and target-folder validation.
+- [`ISmbSessionManager`](./src/FamilyPhotoSync.Core/Smb/ISmbSessionManager.cs) - credential binding
+  with stale-session recovery; passwords are masked in `ToString()`.
+- [`StagingIngestRunner`](./src/FamilyPhotoSync.Core/Services/StagingIngestRunner.cs) - one pass over
+  all enabled mappings (settle delay, ledger, post-ingest action).
+- [`SyncApi`](./src/FamilyPhotoSync.Server/Api/SyncApi.cs) - Android upload/verify/policy/heartbeat.
+- [`AdminAuthRequirement`](./src/FamilyPhotoSync.Server/Infrastructure/AdminAuthRequirement.cs) -
+  fallback authorization policy behind the whole admin UI.
+- [`ArchiveBrowser`](./src/FamilyPhotoSync.Server/Infrastructure/ArchiveBrowser.cs) and
+  [`GalleryApi`](./src/FamilyPhotoSync.Server/Api/GalleryApi.cs) - sandboxed NAS reads, thumbnails and
+  downloads for the public gallery.
+- [`SyncEngine`](./android/app/src/main/java/net/familyphotosync/app/sync/SyncEngine.kt) - phone-side
+  policy -> scan -> hash/verify -> streaming upload -> ledger.
 
-## Running locally
+---
+
+## Quick start
+
+### Requirements
+
+| Piece | Needs |
+| --- | --- |
+| Server | [.NET 10 SDK](https://dotnet.microsoft.com/download) (or the ASP.NET Core 10 runtime for a published build) |
+| NAS | Any SMB/CIFS share reachable by UNC path, e.g. `\\192.168.1.50\FamilyPhotos` |
+| Android build | JDK 17 + Android SDK platform 35 / build-tools 35.0.0 (Android Studio or command line) |
+| Phones | Android 8.0 (API 26) or newer, same Wi-Fi as the server |
+
+### 1. Build and run the server
 
 ```powershell
+dotnet build
 dotnet run --project src\FamilyPhotoSync.Server
 ```
 
-- Web Admin UI: <http://localhost:5080> — sign in with `AdminAuth` from `appsettings.json`
-  (default `admin` / `CHANGE_ME_ADMIN`, **change it**)
-- Public gallery: <http://localhost:5080/Gallery> (no login)
-- Health probe: `GET /healthz` (503 while the NAS share is unreachable)
-- `appsettings.Development.json` allows local (non-UNC) target roots so the pipeline can be tried
-  without a NAS; production keeps `AssetStorage:AllowNonUncTargets = false`.
+Open <http://localhost:5080> and sign in with `AdminAuth` from `appsettings.json` - the shipped
+default is `admin` / `CHANGE_ME_ADMIN`. **Change it before the first real use** (the UI shows a red
+banner while the default is active). The public gallery is at <http://localhost:5080/Gallery>, the
+health probe at `GET /healthz` (503 while the NAS share is unreachable).
 
-Default storage locations (override in configuration):
+For a local trial without a NAS, copy the template first:
 
-| Setting | Default |
+```powershell
+Copy-Item src\FamilyPhotoSync.Server\appsettings.example.json src\FamilyPhotoSync.Server\appsettings.Development.json
+```
+
+It points the catalog at `src\FamilyPhotoSync.Server\data`, allows local (non-UNC) target roots
+(`AssetStorage:AllowNonUncTargets`), and is git-ignored. Store real overrides there or in
+`appsettings.Production.json`; never commit them.
+
+### 2. Configure `appsettings.json`
+
+| Section | What to set |
 | --- | --- |
-| `Server:DatabaseDirectory` | `%ProgramData%\FamilyPhotoSync\data` (`FamilyPhotoSync.db`) |
-| `Server:DataProtectionKeyDirectory` | `%ProgramData%\FamilyPhotoSync\keys` |
+| `AdminAuth` | `Username` / `Password` for the Web Admin UI (clear text by design, so it is recoverable; compared in constant time) |
+| `NasSmbPolicy` | `Host`, `ShareName`, `Domain`, `Username`, `Password` of the NAS account; `LocalMountPath` on Linux |
+| `StagingIngest` | `Mappings` - one entry per watched folder (`SourceLocalPath`, `TargetNasRoot`, `TargetDeviceLabel`, `PostIngestAction`) |
+| `Smtp` / `Digest` | Mail server, sender, recipients, digest hour (`Digest:Enabled` is `false` by default) |
+| `AndroidClientPolicy` | `RetentionDays`, default sync hour, `MaxUploadBytes` |
+| `AssetStorage` | `DateFolderLayout` (`Month` or `Day`), `StagingFolderName`, `AllowNonUncTargets` |
+| `Server` | `DatabaseDirectory`, `DataProtectionKeyDirectory`, `PublicBaseUrl` (used in QR codes) |
 
-The catalog must stay on local storage, never on the SMB share.
+Everything except `AdminAuth` and the storage roots can also be edited in the Web Admin UI; those
+values live in SQLite, override `appsettings.json`, and are encrypted with Data Protection. On the
+first boot the plain `NasSmbPolicy:Password` / `Smtp:Password` are encrypted into the catalog, so
+you can remove them from the file afterwards. See [doc/configuration.md](./doc/configuration.md) for
+every key.
 
-## Configuration
+### 3. Deploy as a service
 
-`appsettings.json` mirrors the spec: `NasSmbPolicy`, `StagingIngest` (with `Mappings`), `Smtp`,
-`Digest`, `AndroidClientPolicy`, `AssetStorage`, `Server`, `AdminAuth`, plus the Kestrel endpoint.
+**Windows service** (run PowerShell as Administrator):
 
-- NAS and SMTP settings can be changed in the Web Admin UI; values are stored in SQLite and
-  override `appsettings.json`. Secrets are encrypted with ASP.NET Core Data Protection (DPAPI
-  protected key ring on Windows) and always rendered as `••••••••`.
-- The admin UI password lives in clear text in `AdminAuth` (by design, so it is recoverable on a home
-  server); the UI warns while the default value is in use. The `/Gallery` pages are public.
-- On first boot the plain `NasSmbPolicy:Password` / `Smtp:Password` from configuration is
-  encrypted and stored; the plain value is never used again. Remove it from the file afterwards.
-- Staging mappings seed the catalog on first boot and are managed from the UI afterwards.
+```powershell
+.\scripts\production-service.ps1 -Action Install     # publishes to assets\production and installs
+.\scripts\production-service.ps1 -Action Update      # later releases, keeps appsettings + localdata
+```
 
-## Database migrations
+**Linux systemd**:
 
-The SQLite catalog is created and upgraded with EF Core migrations at startup
-(`DatabaseBootstrapper` → `Database.MigrateAsync`). Schema changes:
+```ini
+# /etc/systemd/system/familyphotosync.service
+[Unit]
+Description=FamilyPhotoSync
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/familyphotosync
+ExecStart=/usr/bin/dotnet /opt/familyphotosync/FamilyPhotoSync.Server.dll
+Restart=always
+User=familyphotosync
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=Server__DatabaseDirectory=/var/lib/familyphotosync
+Environment=Server__DataProtectionKeyDirectory=/var/lib/familyphotosync/keys
+Environment=AssetStorage__AllowNonUncTargets=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Mount the share with `cifs`, point `NasSmbPolicy:LocalMountPath` at the mount, then
+`sudo systemctl enable --now familyphotosync`. Details: [doc/operations.md](./doc/operations.md).
+
+### 4. Build and sideload the Android app
+
+```powershell
+cd android
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+adb install -r app\build\outputs\apk\debug\FamilyPhotoSync.apk
+```
+
+`android/local.properties` (git-ignored) must point at your SDK:
+`sdk.dir=C\:\\path\\to\\android-sdk`. Onboarding needs no Google Play services and no cloud account.
+
+### 5. Enrol a phone
+
+1. Server -> **Devices** -> enter a name -> **Enrol device** -> **Show QR**.
+2. App -> **Onboarding** -> allow camera -> scan the QR (payload
+   `{ "v": 1, "name", "url", "token", "retentionDays", "targetNasRoot", "targetSubfolder" }`).
+3. Grant photo/video access on the **Dashboard** tab, then run **Back up now**.
+4. Optional: **Devices -> Edit** sets the per-device target folder and the daily/weekly schedule; the
+   phone's **Settings -> Automatic backup** switch turns scheduling on. Automatic backup is off by
+   default and stays off until *both* switches are on.
+
+### 6. Give the app the permissions it needs
+
+- **All files access** (`MANAGE_EXTERNAL_STORAGE`): required for *silent* retention deletion. Android
+  Settings -> Apps -> FamilyPhotoSync -> **All files access**. Without it, the app still backs
+  everything up, but deleting local originals needs one confirmation dialog per batch.
+- **Battery usage: Unrestricted**: on Samsung One UI, Realme UI/ColorOS and other aggressive
+  power managers, scheduled WorkManager jobs are silently dropped in "Optimized"/"Sleeping apps"
+  mode. Settings -> Apps -> FamilyPhotoSync -> Battery -> **Unrestricted**, and exclude the app from
+  the vendor's "sleeping apps" list.
+- Keep the server address reachable from the phone (`PublicBaseUrl` in `Server` settings, or the
+  inline prompt on the Devices page if it detects `localhost`).
+
+---
+
+## Safety and data loss disclaimer
+
+FamilyPhotoSync is distributed under the GNU GPLv3 **without any warranty**. It performs
+**permanent deletions of local files**:
+
+- Android `RetentionDays` (default 14) removes originals from the phone after the upload has been
+  verified by SHA-256 and confirmed by `GET /api/sync/verify`.
+- Server-side staging mappings with `PostIngestAction = "DeleteSource"` remove the file from the
+  watched folder after the archive copy has been verified.
+
+These deletions are irreversible. Start with `RetentionDays: 0` (keep everything) and
+`PostIngestAction: "KeepSource"`, confirm that the archive contains byte-identical copies, and only
+then enable deletion. Always keep an independent backup of anything that must not be lost.
+
+---
+
+## Support the project
+
+FamilyPhotoSync is 100% free and open source under the GPLv3 - no paid tier, no telemetry, no
+ads. If it saved your family's photos (or you just like the idea), you can support ongoing
+development voluntarily:
+
+- **GitHub Sponsors:** <https://github.com/sponsors/lukesky42>
+- **Ko-fi:** <https://ko-fi.com/lukesky42>
+- **PayPal:** <https://www.paypal.com/paypalme/lukesky42>
+
+Donations are optional and have no effect on what is available to everyone.
+
+---
+
+## Android API contract
+
+All sync calls use the `X-Device-Token` header; tokens are created in **Devices -> Enrol device**.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/sync/upload` | Headers `X-File-Name`, `X-Sha256`, optional `X-Captured-Utc`; raw body stream. `201` stored, `200` duplicate, `422` hash mismatch, `400` invalid, `401` bad token, `503` NAS offline |
+| `GET /api/sync/verify?sha256=` | Confirms the asset is archived (`{ exists, relativePath }`) |
+| `GET /api/sync/policy` | Retention days, per-device `schedule` (daily/weekly at HH:mm), max upload size, allowed extensions |
+| `POST /api/sync/heartbeat` | Updates last-seen and returns the policy |
+
+Non-ASCII file names must be percent-encoded in `X-File-Name`. The full reference is
+[doc/server-api.md](./doc/server-api.md).
+
+## Development
+
+```powershell
+dotnet test                                        # server + pipeline (xUnit)
+cd android; .\gradlew.bat :app:testDebugUnitTest   # client JVM tests
+cd android; .\gradlew.bat :app:lintDebug           # Android lint
+```
+
+Schema changes use EF Core migrations:
 
 ```powershell
 dotnet tool restore
@@ -105,95 +290,14 @@ dotnet dotnet-ef migrations add <Name> --project src\FamilyPhotoSync.Core --star
 ```
 
 The test suite applies the migrations to a fresh database, so a broken migration fails `dotnet test`.
+Contributor workflow, conventions and release steps are in [doc/development.md](./doc/development.md).
 
-## Installing as a Windows service
+## License
 
-```powershell
-.\scripts\production-service.ps1 -Action Install
-```
+Copyright (C) 2026 lukesky42.
 
-For later releases, run `.\scripts\production-service.ps1 -Action Update`. The default deployment
-directory is `assets\production` (gitignored); pass `-InstallDirectory` to use another location.
-Updates preserve the installed `appsettings.json` and `localdata` directory. A missing
-`appsettings.json` is seeded from the publish output; a missing `localdata` is copied from
-`src\FamilyPhotoSync.Server\localdata` if that development folder exists.
-
-The service account needs read access to the staging folders and the SMB credentials configured in
-`NasSmbPolicy`. If the account changes, re-enter the NAS/SMTP passwords in the UI (the DPAPI key
-ring is bound to the account).
-
-## Android client contract
-
-All sync calls use `X-Device-Token`; tokens are created in **Devices → Enrol device**, which also
-shows the onboarding QR (JSON payload `{ "v": 1, "name", "url", "token", "retentionDays" }`).
-
-| Endpoint | Purpose |
-| --- | --- |
-| `POST /api/sync/upload` | Headers `X-File-Name`, `X-Sha256`, optional `X-Captured-Utc`; raw body stream. `201` stored, `200` duplicate, `422` hash mismatch, `400` invalid, `401` bad token, `503` NAS offline |
-| `GET /api/sync/verify?sha256=` | Confirms the asset is archived (`{ exists, relativePath }`) |
-| `GET /api/sync/policy` | Retention days, per-device `schedule` (daily/weekly at HH:mm), max upload size, allowed extensions |
-| `POST /api/sync/heartbeat` | Updates last-seen and returns policy |
-
-Non-ASCII file names must be percent-encoded in `X-File-Name`.
-
-## Android client (`android/`)
-
-Kotlin + Jetpack Compose (Material 3), OkHttp streaming, WorkManager, CameraX/ZXing.
-
-| Behaviour | Implementation |
-| --- | --- |
-| Automatic backup | **Off by default** — needs the phone switch **and** the server schedule; `PeriodicWorkRequest` every 24 h (`Daily`) or 7 days (`Weekly`) with the initial delay computed by `SchedulePlanner`, `NetworkType.UNMETERED` (+ battery not low) |
-| Manual backup | Dashboard → **Back up now** (foreground, any network) or **Queue** (one-shot worker, Wi-Fi) |
-| Long uploads | `CoroutineWorker` promoted to a foreground `dataSync` service with progress notification |
-| Original quality | `MediaStore.setRequireOriginal()` on API 29+, `READ_MEDIA_IMAGES/VIDEO` on 33+ |
-| Streaming upload | custom OkHttp `RequestBody` pipes the `ContentResolver` stream to the socket in 128 KB chunks; SHA-256 is computed first and sent as `X-Sha256` |
-| Duplicate detection | local ledger (`verified_keys` in SharedPreferences) + `GET /api/sync/verify` before uploading |
-| Onboarding | QR scanner (`CameraX` + ZXing) reading `{"v","name","url","token","retentionDays"}`, plus manual entry |
-| Local deletion | **Delete verified copies** on the Dashboard removes every verified copy on demand; the retention window additionally drives an automatic reminder; Android 11+ shows one `MediaStore.createDeleteRequest` dialog for the whole batch (silent deletion of other apps' media is not permitted by the OS) |
-| Upload log | **Log** tab: one line per failed file (name, size, HTTP status, reason, attempts), run-level errors, **Copy**/**Clear**; capped at 200 entries, cleared on un-enrol |
-| Stale file sizes | the declared `Content-Length` is the **measured** provider length; a mismatch (*expected N bytes but received M*, typical for edited screenshots) triggers one chunked retry, so such a file no longer blocks the pass |
-
-### Building
-
-Requires JDK 17 and the Android SDK (platform 35, build-tools 35.0.0):
-
-```powershell
-cd android
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-adb install -r app/build/outputs/apk/debug/FamilyPhotoSync.apk
-```
-
-`android/local.properties` (git-ignored) must point at the SDK:
-
-```properties
-sdk.dir=C\:\\path\\to\\android-sdk
-```
-
-### Enrolling a phone
-
-1. Server → **Devices** → enter a device name → **Enrol device** → **Show QR**.
-2. Open the app → **Onboarding** → grant camera → scan the QR.
-3. Grant photo/video access on the **Dashboard** tab, then **Back up now**.
-4. Optional: server → **Devices → Edit** sets the target folder and the schedule, then the phone's
-   **Settings → Automatic backup** switch turns the scheduling on.
-
-## Tests
-
-```powershell
-dotnet test                                       # server + pipeline (76 tests)
-cd android; .\gradlew.bat :app:testDebugUnitTest  # client JVM tests (38 tests)
-```
-
-Server tests cover the storage pipeline (date routing in both layouts, per-device target folders, dedup,
-collision rename, hash mismatch, traversal hardening), UNC validation rules, the sync API (including the
-schedule payload and chunked uploads), the admin pages through `WebApplicationFactory`, the admin login
-and the gallery (months, downscaled + EXIF-oriented thumbnails, download, path traversal). Client tests cover onboarding payload parsing, config
-persistence, `SchedulePlanner` daily/weekly arithmetic, the upload log (merging, capping, copy dump) and
-ledger keys; `:app:lintDebug` runs clean (0 errors).
-
-## Next increments
-
-1. Optional: resumable Android uploads and multi-user accounts for the admin UI (currently one shared
-   `AdminAuth` credential).
-2. Run the APK on the three family phones (`adb install`) and tune `FileSettleDelaySeconds` /
-   `MaxUploadBytes` from the real device sizes.
+FamilyPhotoSync is free software: you can redistribute it and/or modify it under the terms of the
+**GNU General Public License version 3** as published by the Free Software Foundation. It is
+distributed in the hope that it will be useful, but **without any warranty**; without even the
+implied warranty of merchantability or fitness for a particular purpose. See [LICENSE](./LICENSE)
+for the full text.

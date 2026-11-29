@@ -1,6 +1,4 @@
 ## .NET build output
-bin/
-obj/
 [Bb]in/
 [Oo]bj/
 *.user
@@ -18,22 +16,39 @@ src/FamilyPhotoSync.Server/localdata/
 *.db-wal
 design-time.db*
 
+## Local / machine-specific configuration (never commit real credentials)
+## Copy appsettings.example.json to appsettings.Development.json instead.
+appsettings.Development.json
+appsettings.Production.json
+appsettings.Local.json
+secrets.json
+*.pfx
+*.snk
+keys/
+
+## Signing material and release binaries
+*.jks
+*.keystore
+keystore.properties
+release.properties
+*.apk
+*.aab
+
 ## Test artifacts
 TestResults/
 coverage*.xml
 
 ## Android (Gradle) build output and machine-specific SDK path
-android/build/
-android/app/build/
+build/
 android/.gradle/
 android/.kotlin/
 android/local.properties
-android/.idea/
+local.properties
+.idea/
 *.iml
-*.apk
-*.aab
 
 ## OS noise
 .DS_Store
 Thumbs.db
 doc/ToDo.md
+doc/publish_agent_spec.md

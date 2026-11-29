@@ -11,6 +11,15 @@ Configuration is standard ASP.NET Core configuration:
 The default environment for a published service is `Production`; `dotnet run` in this repo uses
 `Development` through `launchSettings.json`.
 
+`appsettings.Development.json` and `appsettings.Production.json` are git-ignored because they hold
+machine-specific values. For a local run, copy the template
+[`appsettings.example.json`](../src/FamilyPhotoSync.Server/appsettings.example.json) (local `data/`
+folders, `AssetStorage:AllowNonUncTargets = true`) next to the server project:
+
+```powershell
+Copy-Item src\FamilyPhotoSync.Server\appsettings.example.json src\FamilyPhotoSync.Server\appsettings.Development.json
+```
+
 ---
 
 ## Full example
@@ -222,7 +231,7 @@ notified through `GET /api/sync/policy` — see [server-api.md](./server-api.md#
 | `StagingFolderName` | string | `.staging` | Temp folder under each target root; abandoned `*.tmp` files older than 6 h are swept |
 | `DateFolderLayout` | `Month` \| `Day` | `Month` | `Month` groups files per month (`{yyyy}/{MM}/{subfolder}`); `Day` restores the older `{yyyy}/{MM}/{dd}` layout. Only affects new files — nothing is moved |
 | `ShortHashLength` | int | `6` | Length of the hash suffix used for name collisions |
-| `AllowNonUncTargets` | bool | `false` | **Development only.** Allows fully-qualified local paths as target roots (also required when `NasSmbPolicy:LocalMountPath` is used). `appsettings.Development.json` sets `true` |
+| `AllowNonUncTargets` | bool | `false` | **Development only.** Allows fully-qualified local paths as target roots (also required when `NasSmbPolicy:LocalMountPath` is used). The `appsettings.example.json` template sets `true` |
 
 ## `Gallery`
 

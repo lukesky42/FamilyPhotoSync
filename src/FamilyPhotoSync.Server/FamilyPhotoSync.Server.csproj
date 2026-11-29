@@ -5,6 +5,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Documentation template for local overrides, not a runtime configuration file. -->
+    <Content Remove="appsettings.example.json" />
+    <None Include="appsettings.example.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.15" />
     <PackageReference Include="SkiaSharp" Version="4.158.0" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.158.0" />

@@ -76,3 +76,12 @@ Two pipelines write into the same archive on the NAS; a public gallery reads it 
   timestamps (`SyncedAtUtc`, `TimestampUtc`, `*Utc`) are UTC.
 - Configuration keys are written as `Section:Key`, which is also the environment-variable form with
   `__` separators (`Section__Key`).
+
+## License and support
+
+FamilyPhotoSync is free software under the [GNU General Public License v3](../LICENSE),
+copyright (C) 2026 lukesky42, and comes with **no warranty**. Automated retention and
+`DeleteSource` mappings remove local files permanently - read the safety notes before enabling them.
+
+Optional support for ongoing development: [GitHub Sponsors](https://github.com/sponsors/lukesky42),
+[Ko-fi](https://ko-fi.com/lukesky42), [PayPal](https://www.paypal.com/paypalme/lukesky42).
