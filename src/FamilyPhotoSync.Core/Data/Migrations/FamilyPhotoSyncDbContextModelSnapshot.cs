@@ -205,6 +205,9 @@ namespace FamilyPhotoSync.Core.Data.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("SourceKeepDays")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SourceLocalPath")
                         .IsRequired()
                         .HasMaxLength(1024)
@@ -218,6 +221,10 @@ namespace FamilyPhotoSync.Core.Data.Migrations
                     b.Property<string>("TargetNasRoot")
                         .IsRequired()
                         .HasMaxLength(1024)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TargetSubfolder")
+                        .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.Property<int>("TotalFilesIngested")

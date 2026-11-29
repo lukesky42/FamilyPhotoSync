@@ -155,7 +155,9 @@ target root configured on a mapping must be inside that share
 | `Name` | Unique mapping name shown in the UI |
 | `SourceLocalPath` | Fully qualified local folder on the PC |
 | `TargetNasRoot` | UNC root of the archive |
-| `TargetDeviceLabel` | Folder used as `{TargetSubfolder}` in the destination path |
+| `TargetDeviceLabel` | Source identity and default archive folder |
+| `TargetSubfolder` | Optional archive folder; nested values such as `Family/Luca` are allowed. Empty stores directly in the date folder |
+| `SourceKeepDays` | Minimum source-file age in days before `DeleteSource` may remove it; `0` deletes after successful ingest |
 | `IncludeSubdirectories` | Recurse into subfolders |
 | `PostIngestAction` | `KeepSource` or `DeleteSource` |
 | `IsEnabled` | Process this mapping |

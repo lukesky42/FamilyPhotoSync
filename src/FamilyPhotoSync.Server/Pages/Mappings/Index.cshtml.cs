@@ -70,4 +70,24 @@ public sealed class MappingsIndexModel(
 
         return RedirectToPage();
     }
+
+    public async Task<IActionResult> OnPostDeleteOnlyAsync(int id, CancellationToken cancellationToken)
+    {
+        var summary = await runner.DeleteOnlyAsync(id, cancellationToken);
+
+        if (summary.Error is not null)
+        {
+            TempData["ErrorMessage"] = $"Mapping '{summary.MappingName}': {summary.Error}";
+        }
+        else
+        {
+            var kept = summary.Candidates - summary.Deleted - summary.Failed;
+            TempData["StatusMessage"] =
+                $"Mapping '{summary.MappingName}': deleted {summary.Deleted} archived source file(s)" +
+                (summary.Failed > 0 ? $", {summary.Failed} could not be deleted" : string.Empty) +
+                $". {kept} file(s) past the keep window had no archived copy.";
+        }
+
+        return RedirectToPage();
+    }
 }

@@ -66,7 +66,9 @@ configured in Settings.
 | `Name` | TEXT(128) | Unique |
 | `SourceLocalPath` | TEXT(1024) | Local folder on the PC |
 | `TargetNasRoot` | TEXT(1024) | UNC root |
-| `TargetDeviceLabel` | TEXT(128) | Folder under `{yyyy}/{MM}` (the mapping's target folder) |
+| `TargetDeviceLabel` | TEXT(128) | Source identity and default target folder |
+| `TargetSubfolder` | TEXT(200)? | Optional archive folder; null follows the label, empty means date folder root |
+| `SourceKeepDays` | INTEGER | Minimum age of the source file before post-ingest deletion |
 | `IncludeSubdirectories` | INTEGER | |
 | `PostIngestAction` | TEXT(32) | `KeepSource` / `DeleteSource` (stored as text) |
 | `IsEnabled` | INTEGER | |

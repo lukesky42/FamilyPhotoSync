@@ -103,15 +103,27 @@ the UI. Create one per source folder:
 | Field | Example |
 | --- | --- |
 | Mapping name | `iPhone13Pro-iCloud` |
-| Target folder label | `iPhone13Pro` (becomes the `{TargetSubfolder}` folder under `{yyyy}\{MM}`) |
+| Target folder label | `iPhone13Pro` (source identity and default archive folder) |
+| Custom archive folder | `Family/Luca` (optional nested folder under the date folder; blank uses the label) |
 | Source folder (desktop PC) | `C:\PhotoSyncStaging\iPhone13Pro` |
 | Target NAS root (UNC) | `\\192.168.1.50\FamilyPhotos` |
 | After ingest | `KeepSource` or `DeleteSource` |
+| Keep source files for at least (days) | `0` (delete immediately after successful ingest when `DeleteSource` is selected) |
 | Include subdirectories | ✔ for iCloud/Dropbox trees |
 | Enabled | ✔ |
 
 Use **Run now** on a mapping to ingest immediately instead of waiting for the next poll.
-Post-ingest deletion only happens after the file is committed and recorded.
+Post-ingest deletion only happens after the file is committed and recorded. A nonzero keep-days
+window delays that deletion until the source file is old enough; the next polling pass deletes any
+previously archived source files that have since passed the window. Choose **Store directly in the
+date folder** to omit the custom archive subfolder.
+
+**Delete only** (next to **Run now**) is the desktop equivalent of the phone's *Delete verified
+copies*: it uploads nothing and only removes source files that are past the keep window **and** are
+already archived — matched through the mapping's ingest ledger, or by comparing the file's SHA-256
+with the catalog when the ledger no longer knows it. Files without an archived copy stay put. It is
+available when **After ingest** is `DeleteSource`; `KeepSource` mappings answer with a hint instead of
+deleting anything.
 
 ### 3.3 Phones — **Devices**
 

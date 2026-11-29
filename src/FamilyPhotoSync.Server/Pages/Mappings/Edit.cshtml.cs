@@ -34,6 +34,17 @@ public sealed class MappingForm
     [Display(Name = "Target folder label")]
     public string TargetDeviceLabel { get; set; } = string.Empty;
 
+    [StringLength(200)]
+    [Display(Name = "Custom archive folder")]
+    public string? TargetSubfolder { get; set; }
+
+    [Display(Name = "Store directly in the date folder (no subfolder)")]
+    public bool StoreInDateRoot { get; set; }
+
+    [Range(0, 3650, ErrorMessage = "Use a value between 0 and 3650 days.")]
+    [Display(Name = "Keep source files for at least (days)")]
+    public int SourceKeepDays { get; set; }
+
     [Display(Name = "Include subdirectories")]
     public bool IncludeSubdirectories { get; set; } = true;
 
@@ -78,6 +89,9 @@ public sealed class MappingEditModel(
             SourceLocalPath = mapping.SourceLocalPath,
             TargetNasRoot = mapping.TargetNasRoot,
             TargetDeviceLabel = mapping.TargetDeviceLabel,
+            TargetSubfolder = mapping.TargetSubfolder ?? mapping.TargetDeviceLabel,
+            StoreInDateRoot = mapping.TargetSubfolder == string.Empty,
+            SourceKeepDays = mapping.SourceKeepDays,
             IncludeSubdirectories = mapping.IncludeSubdirectories,
             PostIngestAction = mapping.PostIngestAction,
             IsEnabled = mapping.IsEnabled
@@ -104,6 +118,16 @@ public sealed class MappingEditModel(
         if (Form.TargetDeviceLabel.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
             ModelState.AddModelError("Form.TargetDeviceLabel", "The label must be a valid folder name.");
+        }
+
+        string? normalizedSubfolder = null;
+        if (!Form.StoreInDateRoot && !string.IsNullOrWhiteSpace(Form.TargetSubfolder))
+        {
+            normalizedSubfolder = ArchivePathBuilder.NormalizeSubfolder(Form.TargetSubfolder);
+            if (normalizedSubfolder is null)
+            {
+                ModelState.AddModelError("Form.TargetSubfolder", "Use a relative folder path without traversal or more than 8 levels.");
+            }
         }
 
         if (!ModelState.IsValid)
@@ -144,6 +168,8 @@ public sealed class MappingEditModel(
         mapping.SourceLocalPath = Form.SourceLocalPath.Trim();
         mapping.TargetNasRoot = Form.TargetNasRoot.Trim().TrimEnd('\\');
         mapping.TargetDeviceLabel = Form.TargetDeviceLabel.Trim();
+        mapping.TargetSubfolder = Form.StoreInDateRoot ? string.Empty : normalizedSubfolder;
+        mapping.SourceKeepDays = Form.SourceKeepDays;
         mapping.IncludeSubdirectories = Form.IncludeSubdirectories;
         mapping.PostIngestAction = Form.PostIngestAction;
         mapping.IsEnabled = Form.IsEnabled;

@@ -357,6 +357,8 @@ public sealed class AdminPagesTests : IClassFixture<FamilyPhotoSyncAppFactory>
             ["Form.SourceLocalPath"] = @"C:\PhotoSyncStaging\Camera",
             ["Form.TargetNasRoot"] = @"\\192.168.1.50\FamilyPhotos",
             ["Form.TargetDeviceLabel"] = "CameraImport",
+            ["Form.TargetSubfolder"] = "Family/Luca",
+            ["Form.SourceKeepDays"] = "12",
             ["Form.IncludeSubdirectories"] = "true",
             ["Form.PostIngestAction"] = "KeepSource",
             ["Form.IsEnabled"] = "true"
@@ -369,6 +371,8 @@ public sealed class AdminPagesTests : IClassFixture<FamilyPhotoSyncAppFactory>
         var mapping = await db.StagingMappings.SingleAsync(m => m.Name == "CameraImport");
 
         Assert.Equal("CameraImport", mapping.TargetDeviceLabel);
+        Assert.Equal("Family/Luca", mapping.TargetSubfolder);
+        Assert.Equal(12, mapping.SourceKeepDays);
         Assert.Equal(FamilyPhotoSync.Core.Data.PostIngestAction.KeepSource, mapping.PostIngestAction);
         Assert.True(mapping.IsEnabled);
     }
@@ -395,6 +399,67 @@ public sealed class AdminPagesTests : IClassFixture<FamilyPhotoSyncAppFactory>
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<FamilyPhotoSync.Core.Data.FamilyPhotoSyncDbContext>();
         Assert.False(await db.StagingMappings.AnyAsync(m => m.Name == "RelativeTarget"));
+    }
+
+    [Fact]
+    public async Task Mapping_with_a_traversal_archive_folder_is_rejected()
+    {
+        var page = await _client.GetStringAsync("/Mappings/Edit");
+        var token = ExtractAntiforgeryToken(page);
+
+        await _client.PostAsync("/Mappings/Edit", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Form.Id"] = "0",
+            ["Form.Name"] = "TraversalTarget",
+            ["Form.SourceLocalPath"] = @"C:\PhotoSyncStaging\Mapped",
+            ["Form.TargetNasRoot"] = @"\\192.168.1.50\FamilyPhotos",
+            ["Form.TargetDeviceLabel"] = "Mapped",
+            ["Form.TargetSubfolder"] = "../outside",
+            ["Form.IncludeSubdirectories"] = "false",
+            ["Form.PostIngestAction"] = "KeepSource",
+            ["Form.IsEnabled"] = "true"
+        }));
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<FamilyPhotoSync.Core.Data.FamilyPhotoSyncDbContext>();
+        Assert.False(await db.StagingMappings.AnyAsync(m => m.Name == "TraversalTarget"));
+    }
+
+    [Fact]
+    public async Task Delete_only_on_a_keep_source_mapping_reports_why_nothing_was_deleted()
+    {
+        int mappingId;
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<FamilyPhotoSync.Core.Data.FamilyPhotoSyncDbContext>();
+            var mapping = new FamilyPhotoSync.Core.Data.StagingMapping
+            {
+                Name = "KeepSourceDeleteOnly",
+                SourceLocalPath = @"C:\PhotoSyncStaging\Keep",
+                TargetNasRoot = @"\\192.168.1.50\FamilyPhotos",
+                TargetDeviceLabel = "Keep",
+                PostIngestAction = FamilyPhotoSync.Core.Data.PostIngestAction.KeepSource,
+                CreatedUtc = DateTime.UtcNow
+            };
+
+            db.StagingMappings.Add(mapping);
+            await db.SaveChangesAsync();
+            mappingId = mapping.Id;
+        }
+
+        var page = await _client.GetStringAsync("/Mappings");
+        Assert.Contains("Delete only", page, StringComparison.OrdinalIgnoreCase);
+        var token = ExtractAntiforgeryToken(page);
+
+        var response = await _client.PostAsync(
+            $"/Mappings?handler=DeleteOnly&id={mappingId}",
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("keeps its source files", html, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string ExtractAntiforgeryToken(string html)

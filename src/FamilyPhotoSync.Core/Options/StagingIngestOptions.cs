@@ -36,6 +36,8 @@ public sealed class StagingMappingOptions
     public string SourceLocalPath { get; set; } = string.Empty;
     public string TargetNasRoot { get; set; } = string.Empty;
     public string TargetDeviceLabel { get; set; } = string.Empty;
+    public string? TargetSubfolder { get; set; }
+    public int SourceKeepDays { get; set; }
     public bool IncludeSubdirectories { get; set; } = true;
 
     /// <summary><c>KeepSource</c> or <c>DeleteSource</c>.</summary>

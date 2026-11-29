@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using FamilyPhotoSync.Core.Data;
 using FamilyPhotoSync.Core.Options;
 using FamilyPhotoSync.Core.Smb;
@@ -25,12 +26,30 @@ public sealed record StagingIngestSummary(
         new(id, name, 0, 0, 0, 0, 0, error);
 }
 
+public sealed record StagingDeleteSummary(
+    int MappingId,
+    string MappingName,
+    int Candidates,
+    int Deleted,
+    int Failed,
+    string? Error)
+{
+    public static StagingDeleteSummary Empty(int id, string name, string? error = null) =>
+        new(id, name, 0, 0, 0, error);
+}
+
 /// <summary>One polling pass over the configured desktop staging folders (spec §4).</summary>
 public interface IStagingIngestRunner
 {
     Task<IReadOnlyList<StagingIngestSummary>> RunAllAsync(CancellationToken cancellationToken = default, bool alwaysNotify = false);
 
     Task<StagingIngestSummary> RunMappingAsync(int mappingId, CancellationToken cancellationToken = default, bool alwaysNotify = false);
+
+    /// <summary>
+    /// Deletes source files that are already archived and older than the mapping's keep window,
+    /// without scanning or uploading anything new (the desktop equivalent of "Delete verified copies").
+    /// </summary>
+    Task<StagingDeleteSummary> DeleteOnlyAsync(int mappingId, CancellationToken cancellationToken = default);
 }
 
 public sealed class StagingIngestRunner(
@@ -101,6 +120,159 @@ public sealed class StagingIngestRunner(
         return summary;
     }
 
+    public async Task<StagingDeleteSummary> DeleteOnlyAsync(int mappingId, CancellationToken cancellationToken = default)
+    {
+        StagingMapping? mapping;
+
+        await using (var scope = scopeFactory.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<FamilyPhotoSyncDbContext>();
+            mapping = await db.StagingMappings
+                .AsNoTracking()
+                .FirstOrDefaultAsync(m => m.Id == mappingId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (mapping is null)
+        {
+            return StagingDeleteSummary.Empty(mappingId, $"#{mappingId}", "The mapping does not exist.");
+        }
+
+        if (mapping.PostIngestAction != PostIngestAction.DeleteSource)
+        {
+            return StagingDeleteSummary.Empty(
+                mapping.Id,
+                mapping.Name,
+                "This mapping keeps its source files. Set 'After ingest' to DeleteSource to allow deletion.");
+        }
+
+        if (string.IsNullOrWhiteSpace(mapping.SourceLocalPath) || !Directory.Exists(mapping.SourceLocalPath))
+        {
+            return StagingDeleteSummary.Empty(
+                mapping.Id,
+                mapping.Name,
+                $"Source folder '{mapping.SourceLocalPath}' is not available.");
+        }
+
+        var options = ingestOptions.CurrentValue;
+        var cutoffUtc = timeProvider.GetUtcNow().UtcDateTime.AddDays(-mapping.SourceKeepDays);
+        var ledgerKeys = await LoadLedgerKeysAsync(mapping.Id, cancellationToken).ConfigureAwait(false);
+
+        List<string> files;
+        try
+        {
+            files = Directory.EnumerateFiles(
+                    mapping.SourceLocalPath,
+                    "*",
+                    mapping.IncludeSubdirectories ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return StagingDeleteSummary.Empty(
+                mapping.Id,
+                mapping.Name,
+                $"Cannot enumerate '{mapping.SourceLocalPath}': {ex.Message}");
+        }
+
+        int candidates = 0, deleted = 0, failed = 0;
+
+        foreach (var filePath in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (!MediaFileTypes.IsAllowed(Path.GetFileName(filePath), options.AllowedExtensions))
+            {
+                continue;
+            }
+
+            FileInfo fileInfo;
+            try
+            {
+                fileInfo = new FileInfo(filePath);
+                if (!fileInfo.Exists)
+                {
+                    continue;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            if (fileInfo.LastWriteTimeUtc > cutoffUtc)
+            {
+                continue;
+            }
+
+            candidates++;
+
+            var verified = ledgerKeys.Contains(BuildLedgerKey(filePath, fileInfo.Length, fileInfo.LastWriteTimeUtc))
+                || await IsArchivedAsync(mapping.TargetDeviceLabel, filePath, cancellationToken).ConfigureAwait(false);
+
+            if (!verified)
+            {
+                logger.LogDebug("Keeping {File}: no archived copy was found for it.", filePath);
+                continue;
+            }
+
+            try
+            {
+                File.Delete(filePath);
+                deleted++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed++;
+                await activityLog.WarnAsync(
+                    ActivityCategories.Staging,
+                    $"Could not delete archived source '{Path.GetFileName(filePath)}' from '{mapping.Name}'.",
+                    ex.Message,
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        if (deleted > 0)
+        {
+            await activityLog.InfoAsync(
+                ActivityCategories.Staging,
+                $"Deleted {deleted} archived source file(s) from mapping '{mapping.Name}'.",
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+
+        return new StagingDeleteSummary(mapping.Id, mapping.Name, candidates, deleted, failed, null);
+    }
+
+    /// <summary>Hash check used when the ledger no longer knows the file (older than the ledger window).</summary>
+    private async Task<bool> IsArchivedAsync(string label, string filePath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var stream = new FileStream(
+                filePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                bufferSize: 128 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+            var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false));
+
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<FamilyPhotoSyncDbContext>();
+
+            return await db.SyncedAssets
+                .AsNoTracking()
+                .AnyAsync(a => a.SourceLabel == label && a.Sha256Hash == hash, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogDebug(ex, "Unable to verify the archived copy for {File}.", filePath);
+            return false;
+        }
+    }
+
     /// <summary>
     /// Emails one report per pass. Automatic polling only reports when files were actually stored
     /// (a misconfigured mapping would otherwise send a mail every 30 seconds); manual runs always report.
@@ -123,6 +295,15 @@ public sealed class StagingIngestRunner(
     {
         var options = ingestOptions.CurrentValue;
         var storageOptionsValue = storageOptions.CurrentValue;
+
+        if (mapping.SourceKeepDays is < 0 or > 3650)
+        {
+            return await FailAsync(
+                    mapping,
+                    $"Source keep days must be between 0 and 3650, but is {mapping.SourceKeepDays}.",
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         var rootError = NasPath.GetValidationError(mapping.TargetNasRoot, storageOptionsValue.AllowNonUncTargets);
         if (rootError is not null)
@@ -208,6 +389,8 @@ public sealed class StagingIngestRunner(
             if (ledgerKeys.Contains(ledgerKey))
             {
                 duplicates++;
+                await ApplyPostIngestActionAsync(mapping, filePath, fileInfo.LastWriteTimeUtc, cancellationToken)
+                    .ConfigureAwait(false);
                 continue;
             }
 
@@ -227,6 +410,7 @@ public sealed class StagingIngestRunner(
                     {
                         Content = stream,
                         SourceLabel = mapping.TargetDeviceLabel,
+                        TargetSubfolder = mapping.TargetSubfolder,
                         TargetNasRoot = mapping.TargetNasRoot,
                         FileName = fileName,
                         CapturedDateFallback = fileInfo.CreationTime == DateTime.MinValue ? fileInfo.LastWriteTime : fileInfo.CreationTime,
@@ -251,14 +435,16 @@ public sealed class StagingIngestRunner(
                     stored++;
                     await RecordLedgerAsync(mapping.Id, filePath, fileInfo, "Stored", cancellationToken).ConfigureAwait(false);
                     ledgerKeys.Add(ledgerKey);
-                    await ApplyPostIngestActionAsync(mapping, filePath, cancellationToken).ConfigureAwait(false);
+                    await ApplyPostIngestActionAsync(mapping, filePath, fileInfo.LastWriteTimeUtc, cancellationToken)
+                        .ConfigureAwait(false);
                     break;
 
                 case IngestStatus.Duplicate:
                     duplicates++;
                     await RecordLedgerAsync(mapping.Id, filePath, fileInfo, "Duplicate", cancellationToken).ConfigureAwait(false);
                     ledgerKeys.Add(ledgerKey);
-                    await ApplyPostIngestActionAsync(mapping, filePath, cancellationToken).ConfigureAwait(false);
+                    await ApplyPostIngestActionAsync(mapping, filePath, fileInfo.LastWriteTimeUtc, cancellationToken)
+                        .ConfigureAwait(false);
                     break;
 
                 default:
@@ -278,9 +464,14 @@ public sealed class StagingIngestRunner(
         return new StagingIngestSummary(mapping.Id, mapping.Name, scanned, stored, duplicates, failed, deferred, firstError);
     }
 
-    private async Task ApplyPostIngestActionAsync(StagingMapping mapping, string filePath, CancellationToken cancellationToken)
+    private async Task ApplyPostIngestActionAsync(
+        StagingMapping mapping,
+        string filePath,
+        DateTime lastWriteTimeUtc,
+        CancellationToken cancellationToken)
     {
-        if (mapping.PostIngestAction != PostIngestAction.DeleteSource)
+        if (mapping.PostIngestAction != PostIngestAction.DeleteSource ||
+            lastWriteTimeUtc > timeProvider.GetUtcNow().UtcDateTime.AddDays(-mapping.SourceKeepDays))
         {
             return;
         }

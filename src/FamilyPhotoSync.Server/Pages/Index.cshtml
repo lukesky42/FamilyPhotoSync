@@ -75,7 +75,8 @@
                             <tr>
                                 <td>
                                     <strong>@mapping.Name</strong><br />
-                                    <span class="mono">@mapping.TargetDeviceLabel</span>
+                                    <span class="mono">@mapping.TargetDeviceLabel</span><br />
+                                    <span class="hint mono">folder: @(mapping.TargetSubfolder is null ? mapping.TargetDeviceLabel : string.IsNullOrEmpty(mapping.TargetSubfolder) ? "(date root)" : mapping.TargetSubfolder)</span>
                                 </td>
                                 <td>
                                     @if (!mapping.IsEnabled)

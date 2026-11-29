@@ -30,6 +30,8 @@ public static class DatabaseBootstrapper
                     SourceLocalPath = mapping.SourceLocalPath,
                     TargetNasRoot = mapping.TargetNasRoot,
                     TargetDeviceLabel = mapping.TargetDeviceLabel,
+                    TargetSubfolder = mapping.TargetSubfolder,
+                    SourceKeepDays = mapping.SourceKeepDays,
                     IncludeSubdirectories = mapping.IncludeSubdirectories,
                     PostIngestAction = Enum.TryParse<PostIngestAction>(mapping.PostIngestAction, ignoreCase: true, out var action)
                         ? action

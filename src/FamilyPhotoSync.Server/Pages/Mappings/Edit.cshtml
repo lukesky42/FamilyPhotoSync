@@ -27,8 +27,18 @@
             <div class="field">
                 <label asp-for="Form.TargetDeviceLabel"></label>
                 <input asp-for="Form.TargetDeviceLabel" />
-                <span class="help">Folder name used under the date: {YYYY}/{MM}/{DD}/{label}/</span>
+                <span class="help">Source identity used in the activity log and catalog.</span>
                 <span class="validation-error" asp-validation-for="Form.TargetDeviceLabel"></span>
+            </div>
+            <div class="field">
+                <label asp-for="Form.TargetSubfolder"></label>
+                <input asp-for="Form.TargetSubfolder" placeholder="Family/Luca (blank = label)" />
+                <span class="help">Folder under the date folders. Nested paths are allowed; blank uses the target folder label.</span>
+                <span class="validation-error" asp-validation-for="Form.TargetSubfolder"></span>
+                <div class="checkbox" style="margin-top: .5rem;">
+                    <input asp-for="Form.StoreInDateRoot" />
+                    <label asp-for="Form.StoreInDateRoot"></label>
+                </div>
             </div>
         </div>
 
@@ -50,6 +60,12 @@
             <div class="field">
                 <label asp-for="Form.PostIngestAction"></label>
                 <select asp-for="Form.PostIngestAction" asp-items="Html.GetEnumSelectList<FamilyPhotoSync.Core.Data.PostIngestAction>()"></select>
+            </div>
+            <div class="field">
+                <label asp-for="Form.SourceKeepDays"></label>
+                <input asp-for="Form.SourceKeepDays" type="number" min="0" max="3650" />
+                <span class="help">When deleting after ingest, keep local source files until they are this old. 0 deletes immediately after successful ingest. <strong>Delete only</strong> on the Mappings page deletes archived files past this window without uploading.</span>
+                <span class="validation-error" asp-validation-for="Form.SourceKeepDays"></span>
             </div>
         </div>
 

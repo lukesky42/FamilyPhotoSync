@@ -71,7 +71,7 @@ Two pipelines write into the same archive on the NAS; a public gallery reads it 
 - `{TargetNasRoot}` is the root of the archive, e.g. `\\192.168.1.50\FamilyPhotos` (or the local mount).
   A device may override it with `AndroidDevice.TargetNasRoot`; staging mappings always have their own.
 - `{TargetSubfolder}` is the per-device/per-mapping folder under `{YYYY}/{MM}` — `AndroidDevice.TargetSubfolder`
-  or `StagingMapping.TargetDeviceLabel`. It may be empty (month root) or nested (`Family/Luca`).
+  or `StagingMapping.TargetSubfolder` (falling back to its label). It may be empty (date root) or nested (`Family/Luca`).
 - Times: "capture time" values are wall-clock and used verbatim for folder names; operational
   timestamps (`SyncedAtUtc`, `TimestampUtc`, `*Utc`) are UTC.
 - Configuration keys are written as `Section:Key`, which is also the environment-variable form with

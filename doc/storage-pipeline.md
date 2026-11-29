@@ -24,7 +24,7 @@ NAS. Implemented in [`AssetStorageService`](../src/FamilyPhotoSync.Core/Storage/
 | `{TargetNasRoot}` | `NasSmbPolicy` share root (or `NasSmb.LocalMountPath`) for Android uploads; `StagingMapping.TargetNasRoot` for desktop folders |
 | `{yyyy}/{MM}` | capture date (see below), **wall clock**, zero padded — one folder per month |
 | `{dd}` | only with `AssetStorage:DateFolderLayout = Day` |
-| `{TargetSubfolder}` | `AndroidDevice.TargetSubfolder` for uploads, `StagingMapping.TargetDeviceLabel` for staging. Empty = files sit directly in the month folder; nesting such as `Family/Luca` is allowed |
+| `{TargetSubfolder}` | `AndroidDevice.TargetSubfolder` for uploads; `StagingMapping.TargetSubfolder` for staging, falling back to `TargetDeviceLabel`. Empty = files sit directly in the date folder; nesting such as `Family/Luca` is allowed |
 | `{OriginalFileName}` | client file name (upload) or source file name (staging), sanitised |
 
 The name is preserved. Only a collision changes it.
@@ -35,7 +35,16 @@ The name is preserved. Only a collision changes it.
 | --- | --- | --- |
 | `AssetStorage:DateFolderLayout` | `Month` | `Month` → `{yyyy}/{MM}`; `Day` → the previous `{yyyy}/{MM}/{dd}` layout. Existing folders are never reorganised — changing it only affects new files |
 | `AndroidDevice.TargetSubfolder` (UI: **Devices → Edit → Target folder**) | device name at creation | Relative folder under `{yyyy}/{MM}`. Blank/`/` = month root, `Family/Luca` = nested, up to 8 levels and 200 characters. Invalid characters are normalised, and values containing `..`, `:` or an empty segment are rejected in the UI |
-| `StagingMapping.TargetDeviceLabel` | — | Folders shared by the desktop pipeline; they use the same layout switch and always sit directly under the month |
+| `StagingMapping.TargetSubfolder` (UI: **Mappings → Custom archive folder**) | target label | Optional relative path under the date folder; blank uses the label, and the direct-date-folder option omits it |
+
+For mappings set to `DeleteSource`, `SourceKeepDays` (UI: **Keep source files for at least (days)**)
+delays deletion until the file's last-write time is old enough. The runner only deletes files whose
+successful ingest is already in its ledger, including files that become old enough on a later pass.
+
+**Delete only** (UI: **Mappings → Delete only**) runs that cleanup on demand and never uploads:
+files past the keep window are deleted only when the ledger knows them or their SHA-256 matches a
+`SyncedAssets` row for the mapping's label; unverified files are left alone. The action requires
+`DeleteSource`, so `KeepSource` mappings keep their sources.
 
 A device that keeps the default `LucaPhone` target therefore stores
 `…\2026\11\LucaPhone\<file>`, while a device whose target is cleared stores `…\2026\11\<file>`.

@@ -94,6 +94,8 @@ The service loads an array of `StagingMappings` (seeded from `appsettings.json` 
         "SourceLocalPath": "C:\\PhotoSyncStaging\\iPhone13Pro",
         "TargetNasRoot": "\\\\192.168.1.50\\FamilyPhotos",
         "TargetDeviceLabel": "iPhone13Pro",
+        "TargetSubfolder": "Family/iPhone13Pro",
+        "SourceKeepDays": 30,
         "IncludeSubdirectories": true,
         "PostIngestAction": "DeleteSource",
         "IsEnabled": true
@@ -103,6 +105,8 @@ The service loads an array of `StagingMappings` (seeded from `appsettings.json` 
         "SourceLocalPath": "D:\\Dropbox\\Camera Uploads",
         "TargetNasRoot": "\\\\192.168.1.50\\FamilyPhotos",
         "TargetDeviceLabel": "DropboxArchive",
+        "TargetSubfolder": "",
+        "SourceKeepDays": 0,
         "IncludeSubdirectories": false,
         "PostIngestAction": "KeepSource",
         "IsEnabled": true

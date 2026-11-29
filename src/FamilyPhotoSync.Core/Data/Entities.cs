@@ -136,6 +136,15 @@ public sealed class StagingMapping
 
     public string TargetDeviceLabel { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Optional archive subfolder. <c>null</c> uses <see cref="TargetDeviceLabel"/> and empty stores
+    /// files directly under the date folder.
+    /// </summary>
+    public string? TargetSubfolder { get; set; }
+
+    /// <summary>Minimum age in days before successfully ingested source files may be deleted.</summary>
+    public int SourceKeepDays { get; set; }
+
     public bool IncludeSubdirectories { get; set; } = true;
 
     public PostIngestAction PostIngestAction { get; set; } = PostIngestAction.KeepSource;

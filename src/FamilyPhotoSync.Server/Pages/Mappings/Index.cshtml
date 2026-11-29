@@ -41,10 +41,17 @@
                                 <span class="mono">label: @mapping.TargetDeviceLabel</span>
                             </td>
                             <td class="mono">@mapping.SourceLocalPath</td>
-                            <td class="mono">@mapping.TargetNasRoot</td>
+                            <td class="mono">
+                                @mapping.TargetNasRoot<br />
+                                <span class="hint">folder: @(mapping.TargetSubfolder is null ? mapping.TargetDeviceLabel : string.IsNullOrEmpty(mapping.TargetSubfolder) ? "(date root)" : mapping.TargetSubfolder)</span>
+                            </td>
                             <td>
                                 <span class="badge">@(mapping.IncludeSubdirectories ? "subdirs" : "top level")</span>
                                 <span class="badge">@mapping.PostIngestAction</span>
+                                @if (mapping.PostIngestAction == FamilyPhotoSync.Core.Data.PostIngestAction.DeleteSource && mapping.SourceKeepDays > 0)
+                                {
+                                    <span class="badge">keep @mapping.SourceKeepDays days</span>
+                                }
                             </td>
                             <td>
                                 @if (!mapping.IsEnabled)
@@ -66,6 +73,10 @@
                                 <div class="actions">
                                     <form method="post" asp-page-handler="Run" asp-route-id="@mapping.Id" class="inline">
                                         <button type="submit" class="btn btn-small">Run now</button>
+                                    </form>
+                                    <form method="post" asp-page-handler="DeleteOnly" asp-route-id="@mapping.Id" class="inline"
+                                          onsubmit="return confirm('Delete source files that are already archived and older than the keep window? Nothing is uploaded.');">
+                                        <button type="submit" class="btn btn-small">Delete only</button>
                                     </form>
                                     <a class="btn btn-small" asp-page="/Mappings/Edit" asp-route-id="@mapping.Id">Edit</a>
                                     <form method="post" asp-page-handler="Toggle" asp-route-id="@mapping.Id" class="inline">

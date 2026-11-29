@@ -50,6 +50,7 @@ public sealed class FamilyPhotoSyncDbContext(DbContextOptions<FamilyPhotoSyncDbC
             e.Property(m => m.SourceLocalPath).HasMaxLength(1024);
             e.Property(m => m.TargetNasRoot).HasMaxLength(1024);
             e.Property(m => m.TargetDeviceLabel).HasMaxLength(128);
+            e.Property(m => m.TargetSubfolder).HasMaxLength(200);
             e.Property(m => m.PostIngestAction).HasConversion<string>().HasMaxLength(32);
         });
 
