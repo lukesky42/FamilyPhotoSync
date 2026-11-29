@@ -201,7 +201,8 @@ Suggested alert: `/healthz` not `200` for 10 minutes.
 | --- | --- | --- |
 | Staging `.tmp` files | Deleted when older than 6 h by `StagingIngestWorker` | none |
 | `StagingLedger` | Pruned at 180 days on each full pass | none |
-| Gallery thumbnail cache | `{DataDirectory}/thumbnails`, one JPEG per archived file per size change | safe to delete at any time (regenerated on demand) |
+| Gallery thumbnail cache | `{DataDirectory}/thumbnails`, one JPEG per archived file per size change plus a `.none` marker for files that cannot be previewed | safe to delete at any time (regenerated on demand) |
+| Gallery index | `{DataDirectory}/gallery-index.txt`, the last month/folder scan (counts only) so the first page view after a restart is instant | safe to delete at any time (a full scan follows) |
 | `IngestLog` | **Grows forever** (one row per stored file, duplicate, warning, error) | trim periodically, see below |
 | Digest history | Not stored | none |
 

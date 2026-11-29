@@ -133,6 +133,8 @@ public class FamilyPhotoSyncAppFactory : WebApplicationFactory<Program>
                 settings["Smtp:ToAddresses:0"] = "family@family.test";
             }
 
+            ConfigureAdditionalSettings(settings);
+
             configuration.AddInMemoryCollection(settings);
         });
 
@@ -148,6 +150,11 @@ public class FamilyPhotoSyncAppFactory : WebApplicationFactory<Program>
     }
 
     public T GetService<T>() where T : notnull => Services.GetRequiredService<T>();
+
+    /// <summary>Hook for fixtures that need extra configuration keys on top of the defaults.</summary>
+    protected virtual void ConfigureAdditionalSettings(Dictionary<string, string?> settings)
+    {
+    }
 
     protected override void Dispose(bool disposing)
     {

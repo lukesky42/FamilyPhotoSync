@@ -75,7 +75,8 @@ registration or a Razor Page that throws will fail the suite:
 | `SyncApiTests` | auth, heartbeat, verify, policy schedule payload, 400/503 paths, `/healthz`, dashboard render |
 | `ChunkedUploadTests` | uploads without a `Content-Length` (the Android stale-size fallback) are stored intact, and a bad hash is still rejected |
 | `AdminPagesTests` | settings persistence (encrypted, masked), mapping CRUD validation |
-| `GalleryAndAuthTests` | admin redirect + login/logout, gallery month index, month page, thumbnails (including a phone-sized JPEG that must be downscaled and an EXIF-orientation portrait), download, gallery path traversal |
+| `GalleryAndAuthTests` | admin redirect + login/logout, gallery month index, month page, thumbnails (including a phone-sized JPEG that must be downscaled and an EXIF-orientation portrait), `ETag`/`304`, cached "no preview" markers, excluded folders, download, gallery path traversal |
+| `ArchiveBrowserCacheTests` | the scan cache behind `/Gallery` and `/Gallery/Month`: repeated views reuse one enumeration, folder filters are answered from memory, `Gallery:CacheSeconds = 0` rescans |
 | android `OnboardingPayloadTest`, `SchedulingTest`, `SyncLogTest`, `TransferErrorsTest` | QR payload contract, config round-trip, `SchedulePlanner` daily/weekly arithmetic, ledger keys, upload-log capping/merging, stale `Content-Length` detection |
 
 When you add behaviour, add a focused test in the closest existing file; prefer the real pipeline over

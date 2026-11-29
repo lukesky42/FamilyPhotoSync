@@ -22,6 +22,7 @@ public static class GalleryApi
         string? path,
         IArchiveBrowser browser,
         IThumbnailService thumbnails,
+        HttpContext http,
         CancellationToken cancellationToken)
     {
         var fullPath = await browser.ResolveExistingFileAsync(path, cancellationToken);
@@ -30,13 +31,43 @@ public static class GalleryApi
             return Results.NotFound();
         }
 
-        var bytes = await thumbnails.GetThumbnailAsync(fullPath, cancellationToken);
-        if (bytes is null)
+        var thumbnail = await thumbnails.GetThumbnailAsync(fullPath, cancellationToken);
+        if (thumbnail is null)
         {
             return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         }
 
-        return Results.File(bytes, "image/jpeg", enableRangeProcessing: false);
+        // The ETag is derived from the source size and timestamp, so a browser can keep the image
+        // and only re-fetch it when the file behind the path actually changes.
+        var etag = "\"" + thumbnail.ETag + "\"";
+        http.Response.Headers.ETag = etag;
+        http.Response.Headers.CacheControl = "public, max-age=86400";
+
+        if (IsNotModified(http.Request, etag))
+        {
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+
+        return Results.File(thumbnail.Bytes, "image/jpeg", enableRangeProcessing: false);
+    }
+
+    private static bool IsNotModified(HttpRequest request, string etag)
+    {
+        var values = request.Headers.IfNoneMatch;
+        if (values.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var value in values.ToString().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (string.Equals(value, etag, StringComparison.Ordinal) || value == "*")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static async Task<IResult> DownloadAsync(

@@ -4,6 +4,9 @@ using SkiaSharp;
 
 namespace FamilyPhotoSync.Server.Infrastructure;
 
+/// <summary>A cached JPEG preview plus the validator that changes when the source file changes.</summary>
+public sealed record ThumbnailImage(byte[] Bytes, string ETag);
+
 /// <summary>
 /// Generates small JPEG previews of archived photos and caches them on the local disk (never on the
 /// NAS). Video and unsupported formats are reported as "no thumbnail".
@@ -11,7 +14,7 @@ namespace FamilyPhotoSync.Server.Infrastructure;
 public interface IThumbnailService
 {
     /// <summary>Thumbnail bytes, or <c>null</c> when the file cannot be previewed.</summary>
-    Task<byte[]?> GetThumbnailAsync(string fullPath, CancellationToken cancellationToken = default);
+    Task<ThumbnailImage?> GetThumbnailAsync(string fullPath, CancellationToken cancellationToken = default);
 }
 
 public sealed class ThumbnailService(
@@ -26,52 +29,87 @@ public sealed class ThumbnailService(
 
     private static readonly SemaphoreSlim Gate = new(2, 2);
 
-    public async Task<byte[]?> GetThumbnailAsync(string fullPath, CancellationToken cancellationToken = default)
+    public async Task<ThumbnailImage?> GetThumbnailAsync(string fullPath, CancellationToken cancellationToken = default)
     {
         if (!SupportedExtensions.Contains(Path.GetExtension(fullPath), StringComparer.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        var cacheDirectory = Path.Combine(paths.DataDirectory, "thumbnails");
-        var cachePath = Path.Combine(cacheDirectory, CacheKey(fullPath) + ".jpg");
-
-        if (File.Exists(cachePath))
+        var key = CacheKey(fullPath);
+        if (key is null)
         {
-            try
-            {
-                return await File.ReadAllBytesAsync(cachePath, cancellationToken).ConfigureAwait(false);
-            }
-            catch (IOException)
-            {
-                // Regenerate below.
-            }
+            return null;
+        }
+
+        var cacheDirectory = Path.Combine(paths.DataDirectory, "thumbnails");
+        var cachePath = Path.Combine(cacheDirectory, key + ".jpg");
+
+        // A file that cannot be decoded is remembered too: re-attempting it on every page view
+        // would read the same bytes from the NAS again and again.
+        var missPath = Path.Combine(cacheDirectory, key + ".none");
+
+        var cached = await TryReadAsync(cachePath, key, cancellationToken).ConfigureAwait(false);
+        if (cached is not null)
+        {
+            return cached;
+        }
+
+        if (File.Exists(missPath))
+        {
+            return null;
         }
 
         await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (File.Exists(cachePath))
+            cached = await TryReadAsync(cachePath, key, cancellationToken).ConfigureAwait(false);
+            if (cached is not null)
             {
-                return await File.ReadAllBytesAsync(cachePath, cancellationToken).ConfigureAwait(false);
+                return cached;
             }
 
-            var bytes = await Task.Run(() => Render(fullPath), cancellationToken).ConfigureAwait(false);
-            if (bytes is null)
+            if (File.Exists(missPath))
             {
                 return null;
             }
 
+            var bytes = await Task.Run(() => Render(fullPath), cancellationToken).ConfigureAwait(false);
             Directory.CreateDirectory(cacheDirectory);
+
+            if (bytes is null)
+            {
+                await File.WriteAllBytesAsync(missPath, [], cancellationToken).ConfigureAwait(false);
+                return null;
+            }
+
             var tempPath = cachePath + ".tmp";
             await File.WriteAllBytesAsync(tempPath, bytes, cancellationToken).ConfigureAwait(false);
             File.Move(tempPath, cachePath, overwrite: true);
 
-            return bytes;
+            return new ThumbnailImage(bytes, key);
         }
         finally
         {
             Gate.Release();
+        }
+    }
+
+    private static async Task<ThumbnailImage?> TryReadAsync(string cachePath, string key, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(cachePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            return new ThumbnailImage(await File.ReadAllBytesAsync(cachePath, cancellationToken).ConfigureAwait(false), key);
+        }
+        catch (IOException)
+        {
+            // Regenerate below.
+            return null;
         }
     }
 
@@ -212,10 +250,18 @@ public sealed class ThumbnailService(
         return result;
     }
 
-    private static string CacheKey(string fullPath)
+    private static string? CacheKey(string fullPath)
     {
-        var info = new FileInfo(fullPath);
-        var stamp = $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(stamp)));
+        try
+        {
+            var info = new FileInfo(fullPath);
+            var stamp = $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
+            return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(stamp)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The file vanished between the path check and the cache lookup.
+            return null;
+        }
     }
 }

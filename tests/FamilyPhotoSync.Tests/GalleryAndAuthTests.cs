@@ -25,9 +25,10 @@ public sealed class GalleryFactory : FamilyPhotoSyncAppFactory
     public const string TestPhoneFileName = "IMG_testphone.png";
     public const string BigPhotoFileName = "IMG_big.jpg";
     public const string RotatedPhotoFileName = "IMG_rotated.jpg";
+    public const string BrokenPhotoFileName = "IMG_broken.jpg";
 
     /// <summary>Media files written to 2026/11 — the staging file and notes.txt must not be counted.</summary>
-    public const int NovemberFileCount = 5;
+    public const int NovemberFileCount = 6;
 
     // 1×1 PNG.
     private const string OnePixelPngBase64 =
@@ -43,6 +44,7 @@ public sealed class GalleryFactory : FamilyPhotoSyncAppFactory
         WriteFile(Path.Combine(root, "2026", "10", "LucaPhone", "IMG_october.png"));
         WriteBigPhoto(Path.Combine(root, "2026", "11", "LucaPhone", BigPhotoFileName));
         WriteRotatedPhoto(Path.Combine(root, "2026", "11", "LucaPhone", RotatedPhotoFileName));
+        WriteBrokenPhoto(Path.Combine(root, "2026", "11", BrokenPhotoFileName));
         // Must never be served: staging area and non-media files.
         WriteFile(Path.Combine(root, ".staging", "half-written.png"));
         File.WriteAllText(Path.Combine(root, "2026", "11", "notes.txt"), "not media");
@@ -52,6 +54,13 @@ public sealed class GalleryFactory : FamilyPhotoSyncAppFactory
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, Convert.FromBase64String(OnePixelPngBase64));
+    }
+
+    /// <summary>A .jpg the decoder rejects: the "no preview" answer must be cached, not retried.</summary>
+    private static void WriteBrokenPhoto(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "this is not a jpeg");
     }
 
     /// <summary>Phone-sized photo: the thumbnail path has to downscale it, not just copy it.</summary>
@@ -289,6 +298,35 @@ public sealed class GalleryTests : IClassFixture<GalleryFactory>
     }
 
     [Fact]
+    public async Task Thumbnails_carry_an_etag_and_answer_304()
+    {
+        var first = await _client.GetAsync("/gallery/thumb?path=2026/11/LucaPhone/IMG_device.png");
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.NotNull(first.Headers.ETag);
+        Assert.Contains("max-age", first.Headers.CacheControl?.ToString() ?? string.Empty);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/gallery/thumb?path=2026/11/LucaPhone/IMG_device.png");
+        request.Headers.IfNoneMatch.Add(first.Headers.ETag!);
+
+        var second = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.NotModified, second.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_file_without_a_preview_is_not_decoded_twice()
+    {
+        var path = $"/gallery/thumb?path=2026/11/{GalleryFactory.BrokenPhotoFileName}";
+
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, (await _client.GetAsync(path)).StatusCode);
+
+        // The failure is remembered on local storage, so the unreadable file is not read again.
+        var cacheDirectory = Path.Combine(_factory.ArchiveRoot!, "..", "db", "thumbnails");
+        Assert.NotEmpty(Directory.GetFiles(cacheDirectory, "*.none"));
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, (await _client.GetAsync(path)).StatusCode);
+    }
+
+    [Fact]
     public async Task A_phone_sized_photo_is_downscaled_into_a_jpeg_thumbnail()
     {
         var response = await _client.GetAsync($"/gallery/thumb?path=2026/11/LucaPhone/{GalleryFactory.BigPhotoFileName}");
@@ -362,6 +400,74 @@ public sealed class GalleryTests : IClassFixture<GalleryFactory>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("Nothing in this folder", await response.Content.ReadAsStringAsync());
+    }
+}
+
+/// <summary>Gallery whose configuration hides the <c>OldPhone</c> target folder.</summary>
+public sealed class GalleryExclusionFactory : FamilyPhotoSyncAppFactory
+{
+    public const string KeptFileName = "IMG_keep.png";
+    public const string HiddenFileName = "IMG_old.png";
+
+    // 1×1 PNG.
+    private const string OnePixelPng =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    public GalleryExclusionFactory()
+        : base(requireAdminAuth: false, useLocalArchive: true)
+    {
+        WriteFile(Path.Combine(ArchiveRoot!, "2026", "11", "LucaPhone", KeptFileName));
+        WriteFile(Path.Combine(ArchiveRoot!, "2026", "11", "OldPhone", HiddenFileName));
+        WriteFile(Path.Combine(ArchiveRoot!, "2026", "12", "OldPhone", HiddenFileName));
+    }
+
+    protected override void ConfigureAdditionalSettings(Dictionary<string, string?> settings) =>
+        settings["Gallery:ExcludedFolders:0"] = "OldPhone";
+
+    private static void WriteFile(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, Convert.FromBase64String(OnePixelPng));
+    }
+}
+
+public sealed class GalleryExclusionTests : IClassFixture<GalleryExclusionFactory>
+{
+    private readonly HttpClient _client;
+
+    public GalleryExclusionTests(GalleryExclusionFactory factory) => _client = factory.CreateClient();
+
+    [Fact]
+    public async Task Excluded_folders_are_not_counted_listed_or_offered_as_a_filter()
+    {
+        var page = await _client.GetStringAsync("/Gallery");
+
+        Assert.Contains("1 file(s)", page);
+        Assert.DoesNotContain("OldPhone", page);
+
+        // December only holds files of the hidden folder, so the month disappears too.
+        Assert.DoesNotContain("month=12", page);
+    }
+
+    [Fact]
+    public async Task A_month_page_hides_the_excluded_files()
+    {
+        var november = await _client.GetStringAsync("/Gallery/Month?year=2026&month=11");
+        Assert.Contains(GalleryExclusionFactory.KeptFileName, november);
+        Assert.DoesNotContain(GalleryExclusionFactory.HiddenFileName, november);
+
+        var december = await _client.GetStringAsync("/Gallery/Month?year=2026&month=12");
+        Assert.Contains("Nothing in this folder", december);
+    }
+
+    [Fact]
+    public async Task Files_below_an_excluded_folder_are_not_served()
+    {
+        var thumb = await _client.GetAsync("/gallery/thumb?path=2026/11/OldPhone/IMG_old.png");
+        var download = await _client.GetAsync("/gallery/download?path=2026/12/OldPhone/IMG_old.png");
+
+        Assert.Equal(HttpStatusCode.NotFound, thumb.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, download.StatusCode);
     }
 }
 

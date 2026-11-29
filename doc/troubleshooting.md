@@ -205,7 +205,10 @@ Automatic backups need **both** switches — this is the most common cause of "i
 | Tiles show *PREVIEW N/A* / `415` | SkiaSharp cannot decode the format (HEIC/RAW), or the file is corrupt | Use **Download original**; browsers rarely display HEIC either |
 | Every photo returns `415` (JPEG/PNG too) | The server build predates the scaled-decode fix: Skia only accepts dimensions reachable from `SKCodec.GetScaledDimensions`, so asking for an arbitrary size returned no bitmap | Update the server (`dotnet publish` + restart); nothing to change in the archive |
 | Thumbnails slow on first visit | Thumbnails are generated on demand and cached | Second visit is fast; the cache lives in `{DataDirectory}/thumbnails` |
-| `404` on a thumbnail or download | Path outside the archive, or the file was moved/renamed on the NAS | Refresh; the catalog row may be stale |
+| `/Gallery` slow to open on a huge archive | The month index has to walk `{root}/{yyyy}/{MM}/**` on the share | Keep `Gallery:CacheSeconds` above 0 (default 300) so the walk happens once per window, and list folders you never browse in `Gallery:ExcludedFolders` so they are pruned instead of scanned — see [configuration.md `Gallery`](./configuration.md#gallery) |
+| A folder is missing from the gallery | It matches `Gallery:ExcludedFolders` (also hides everything below it) | Remove the entry from `appsettings.json`; the value is picked up on the next request |
+| New files show up minutes late in the gallery | The month index is cached for `Gallery:CacheSeconds` | Wait for the window, or set the value to `0` to always read the share live |
+| `404` on a thumbnail or download | Path outside the archive, inside an excluded folder, or the file was moved/renamed on the NAS | Refresh; the catalog row may be stale |
 | Gallery asks for the admin password | The `.AllowAnonymous()` on the gallery Pages/`GalleryApi` was removed | Revert it, or accept that the gallery is protected |
 
 ---

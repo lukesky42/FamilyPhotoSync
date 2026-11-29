@@ -84,6 +84,11 @@ The default environment for a published service is `Production`; `dotnet run` in
     "DateFolderLayout": "Month",        // Month => {yyyy}/{MM}; Day => {yyyy}/{MM}/{dd}
     "ShortHashLength": 6,
     "AllowNonUncTargets": false
+  },
+
+  "Gallery": {
+    "CacheSeconds": 300,                // reuse a scan of the share for 5 minutes
+    "ExcludedFolders": []               // e.g. [ "LucaPhone", "2015/12/OldPhone" ]
   }
 }
 ```
@@ -219,6 +224,24 @@ notified through `GET /api/sync/policy` — see [server-api.md](./server-api.md#
 | `ShortHashLength` | int | `6` | Length of the hash suffix used for name collisions |
 | `AllowNonUncTargets` | bool | `false` | **Development only.** Allows fully-qualified local paths as target roots (also required when `NasSmbPolicy:LocalMountPath` is used). `appsettings.Development.json` sets `true` |
 
+## `Gallery`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `CacheSeconds` | int | `300` | Seconds a scan of the share is reused by `/Gallery` and `/Gallery/Month`. While the value is valid, months, counts and filters are answered from memory; after it expires the previous scan is served once more while a background refresh runs, so no page view waits for a full enumeration. The index is also written to `{DataDirectory}/gallery-index.txt` and reused after a restart (then refreshed in the background if older than this window). `0` disables the cache: the share is re-read on every request |
+| `ExcludedFolders` | string[] | `[]` | Target subfolders under `{yyyy}/{MM}` the gallery ignores completely: they are not enumerated (the folders are pruned, not scanned and filtered), not counted, not offered as a filter button, and their files answer `404` on `/gallery/*`. Entries are folder names such as `OldPhone` or `Family/Luca`; a date prefix is accepted as well (`2015/12/OldPhone` → `OldPhone`), and excluding a folder also hides everything below it. Use it on a huge archive to leave out the folders you never browse |
+
+```json
+"Gallery": {
+  "CacheSeconds": 300,
+  "ExcludedFolders": [ "OldPhone", "2015/12/OldTablet" ]
+}
+```
+
+Thumbnails are cached separately (one JPEG per source file, under `{DataDirectory}/thumbnails`) and are
+not affected by `CacheSeconds`: the browser keeps them via `ETag`/`Cache-Control`, and a source file
+that cannot be decoded is remembered so it is not read from the NAS again.
+
 ## `Kestrel`
 
 Listening address comes from the standard Kestrel configuration:
@@ -266,7 +289,7 @@ saving SMTP never rewrites the NAS block (and vice versa).
 | `Server:DatabaseDirectory`, `Server:DataProtectionKeyDirectory`, `Server:DataProtectionKeyScope` | restart (applied at startup) |
 | `Server:PublicBaseUrl` | immediately when saved in the UI; file edits are picked up on the next request (the UI value still wins) |
 | `StagingIngest:PollingIntervalSeconds` / `FileSettleDelaySeconds` / `MaxFilesPerPass` / `AllowedExtensions` | next pass (file watcher reloads `appsettings.json`) |
-| `AndroidClientPolicy:*`, `Digest:*`, `AssetStorage:*` | picked up on next use |
+| `AndroidClientPolicy:*`, `Digest:*`, `AssetStorage:*`, `Gallery:*` | picked up on next use |
 | `NasSmbPolicy:*` bootstrap values | only used until a UI value is stored |
 | `StagingIngest:Mappings` | ignored after the first boot — use the Mappings page |
 

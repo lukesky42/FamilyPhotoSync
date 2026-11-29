@@ -189,13 +189,20 @@ flowchart LR
     GI -.->|"month scan"| ROOT
 ```
 
-- `ArchiveBrowser` walks `{root}/{yyyy}/{MM}/**`, groups by month and by first-level folder (device or
-  target folder), and resolves every request back through a containment check: no `..`, `:`, dot
-  directories, symlink escapes or non-media extensions.
+- `ArchiveBrowser` walks `{root}/{yyyy}/{MM}/**` once per cache window (`Gallery:CacheSeconds`), groups
+  by month and by first-level folder (device or target folder), and resolves every request back through
+  a containment check: no `..`, `:`, dot directories, symlink escapes or non-media extensions.
+  `Gallery:ExcludedFolders` prunes whole target folders from that walk (they are never enumerated), and
+  a folder filter is answered from the cached per-month/per-folder totals — opening a filter does not
+  rescan the share. Concurrent requests share one scan (`_scanGate`); an expired scan is served while a
+  background refresh runs, and the totals are written to `{DataDirectory}/gallery-index.txt` so a
+  restart does not put a full walk of the share in front of the first visitor.
 - Thumbnails are rendered with SkiaSharp and cached on **local** disk, keyed by
-  `(path, size, last-write)`; the NAS is only read when the cache misses. The decoder asks the codec
-  which downscaled sizes it supports (`SKCodec.GetScaledDimensions` — JPEG: 1/2, 1/4, …) and only then
-  resizes to 480 px, because Skia refuses arbitrary target sizes. HEIC/RAW return `415` and the UI shows
+  `(path, size, last-write)`; the NAS is only read when the cache misses, and a file that cannot be
+  decoded leaves a `.none` marker so it is not retried on every page view. The endpoint returns an
+  `ETag` derived from that key plus `Cache-Control`, so browsers reuse their copy. The decoder asks the
+  codec which downscaled sizes it supports (`SKCodec.GetScaledDimensions` — JPEG: 1/2, 1/4, …) and only
+  then resizes to 480 px, because Skia refuses arbitrary target sizes. HEIC/RAW return `415` and the UI shows
   a placeholder instead.
 - Downloads stream from the NAS with range support, so the browser can seek inside videos without
   copying the file to the server disk.

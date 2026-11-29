@@ -28,4 +28,17 @@ public sealed class ArchiveBrowserFolderTests
     {
         Assert.Equal(expected, ArchiveBrowser.NormalizeFolderFilter(folder));
     }
+
+    [Theory]
+    [InlineData("LucaPhone", "LucaPhone")]
+    [InlineData(" LucaPhone ", "LucaPhone")]
+    [InlineData("\\LucaPhone\\", "LucaPhone")]
+    [InlineData("2015/12/LucaPhone", "LucaPhone")]
+    [InlineData("2015\\12\\LucaPhone", "LucaPhone")]
+    [InlineData("2015/12/25/LucaPhone", "LucaPhone")]
+    [InlineData("Family/Luca", "Family/Luca")]
+    public void Excluded_folders_are_normalised_like_gallery_tokens(string? folder, string expected)
+    {
+        Assert.Equal(expected, ArchiveBrowser.NormalizeExcludedFolder(folder));
+    }
 }

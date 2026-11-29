@@ -21,6 +21,7 @@ public static class ServiceCollectionExtensions
         services.Configure<AndroidClientPolicyOptions>(configuration.GetSection(AndroidClientPolicyOptions.SectionName));
         services.Configure<ServerOptions>(configuration.GetSection(ServerOptions.SectionName));
         services.Configure<AssetStorageOptions>(configuration.GetSection(AssetStorageOptions.SectionName));
+        services.Configure<GalleryOptions>(configuration.GetSection(GalleryOptions.SectionName));
         services.Configure<AdminAuthOptions>(configuration.GetSection(AdminAuthOptions.SectionName));
 
         services.AddSingleton(TimeProvider.System);

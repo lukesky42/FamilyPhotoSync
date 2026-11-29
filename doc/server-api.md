@@ -268,7 +268,7 @@ relative to the share root, exactly as stored in `SyncedAssets.RelativePath`
 
 | Endpoint | Query | Behaviour |
 | --- | --- | --- |
-| `/gallery/thumb` | `path` | `image/jpeg`, longest side 480 px, cached under `{DataDirectory}/thumbnails`. `415` for formats SkiaSharp cannot decode (HEIC, RAW), `404` for anything outside the archive |
+| `/gallery/thumb` | `path` | `image/jpeg`, longest side 480 px, cached under `{DataDirectory}/thumbnails`. Answers `304 Not Modified` for a matching `If-None-Match` and sends `Cache-Control: public, max-age=86400`, so browsers only fetch a thumbnail again when the source file changes. `415` for formats SkiaSharp cannot decode (HEIC, RAW; the failure is cached as well), `404` for anything outside the archive or inside a `Gallery:ExcludedFolders` folder |
 | `/gallery/download` | `path`, `inline` (optional) | Original bytes with range support. Without `inline` a `Content-Disposition: attachment` is added. Videos and large photos are streamed from the NAS |
 
 ```bash
