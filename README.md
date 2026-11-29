@@ -228,13 +228,14 @@ Mount the share with `cifs`, point `NasSmbPolicy:LocalMountPath` at the mount, t
 ### 4. Build and sideload the Android app
 
 ```powershell
-cd android
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-adb install -r app\build\outputs\apk\debug\FamilyPhotoSync.apk
+.\scripts\build-android-apk.ps1 -Test -Lint    # build APK + client JVM tests + Android lint
+.\scripts\build-android-apk.ps1 -Install       # build, then `adb install -r` on the connected phone
 ```
 
 `android/local.properties` (git-ignored) must point at your SDK:
-`sdk.dir=C\:\\path\\to\\android-sdk`. Onboarding needs no Google Play services and no cloud account.
+`sdk.dir=C\:\\path\\to\\android-sdk`, and a JDK 17+ must be installed (`JAVA_HOME`, or pass
+`-JavaHome`). The script copies the APK to `assets\android`. Onboarding needs no Google Play services
+and no cloud account.
 
 ### 5. Enrol a phone
 
@@ -308,8 +309,11 @@ Non-ASCII file names must be percent-encoded in `X-File-Name`. The full referenc
 
 ```powershell
 dotnet test                                        # server + pipeline (xUnit)
-cd android; .\gradlew.bat :app:testDebugUnitTest   # client JVM tests
-cd android; .\gradlew.bat :app:lintDebug           # Android lint
+.\scripts\build-android-apk.ps1 -Test -Lint        # APK + client JVM tests + Android lint
+
+# equivalent raw Gradle tasks
+cd android; .\gradlew.bat :app:testDebugUnitTest
+cd android; .\gradlew.bat :app:lintDebug
 ```
 
 Schema changes use EF Core migrations:

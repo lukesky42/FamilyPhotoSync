@@ -49,7 +49,10 @@ Optional for local runs: a NAS or a plain folder (Development allows non-UNC tar
 dotnet build FamilyPhotoSync.slnx
 dotnet test
 
-# android
+# android (JDK 17 + SDK configured, see prerequisites)
+.\scripts\build-android-apk.ps1 -Test -Lint
+
+# equivalent raw Gradle tasks
 cd android
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
@@ -57,8 +60,8 @@ cd android
 Quality gates expected before a change is done:
 
 - `dotnet build` → 0 warnings, 0 errors.
-- `dotnet test` → all green (76 tests today).
-- `:app:assembleDebug` succeeds, `:app:testDebugUnitTest` green (38 tests), `:app:lintDebug` **0 errors**
+- `dotnet test` → all green (121 tests today).
+- `:app:assembleDebug` succeeds, `:app:testDebugUnitTest` green (57 tests), `:app:lintDebug` **0 errors**
   (dependency-version notices are acceptable).
 
 ### Why the test fixture matters
@@ -184,9 +187,9 @@ single class with a single lock:
 
 ## Release checklist
 
-1. `dotnet build` + `dotnet test` green; `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` green.
+1. `dotnet build` + `dotnet test` green; `.\scripts\build-android-apk.ps1 -Test -Lint` green.
 2. New settings/migrations/endpoints documented in `doc/`.
 3. Version bump: `android/app/build.gradle.kts` (`versionCode`, `versionName`).
-4. `dotnet publish src\FamilyPhotoSync.Server -c Release -o <folder>`; tag the APK.
+4. `dotnet publish src\FamilyPhotoSync.Server -c Release -o <folder>`; `.\scripts\build-android-apk.ps1 -Configuration Release`; tag the APK.
 5. Verify on a real phone: onboarding, upload, dedup re-run, cleanup dialog.
 6. Keep the previous publish folder for rollback ([operations.md](./operations.md#upgrade)).

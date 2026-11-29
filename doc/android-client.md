@@ -268,10 +268,22 @@ once (git-ignored):
 sdk.dir=C\:\\path\\to\\android-sdk
 ```
 
+The helper script finds a JDK 17+ (JAVA_HOME, then the usual JDK/Android Studio locations), checks the
+SDK path, runs the Gradle tasks and copies the APK to `assets\android` (git-ignored):
+
+```powershell
+.\scripts\build-android-apk.ps1                     # debug APK
+.\scripts\build-android-apk.ps1 -Test -Lint         # + JVM tests + Android lint
+.\scripts\build-android-apk.ps1 -Install            # build, then `adb install -r`
+.\scripts\build-android-apk.ps1 -Configuration Release
+```
+
+Equivalent manual commands:
+
 ```powershell
 cd android
 .\gradlew.bat :app:assembleDebug          # app\build\outputs\apk\debug\FamilyPhotoSync.apk
-.\gradlew.bat :app:testDebugUnitTest      # 57 JVM tests
+.\gradlew.bat :app:testDebugUnitTest      # JVM tests
 .\gradlew.bat :app:lintDebug              # 0 errors required
 adb install -r app\build\outputs\apk\debug\FamilyPhotoSync.apk
 ```
