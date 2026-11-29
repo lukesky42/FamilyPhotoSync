@@ -4,7 +4,7 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)](https://dotnet.microsoft.com/)
 [![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84)](https://developer.android.com/)
 
-Self-hosted, local-first photo and video backup for a household. Three Android phones push
+Self-hosted, local-first photo and video backup for a household. Any number of Android phones push
 original-quality media over your own Wi-Fi to a .NET 10 background service, and a desktop staging
 ingestor routes local folders (iCloud for Windows, Dropbox, camera imports) into the same archive on
 an SMB NAS. Both pipelines share one atomic staging writer, SHA-256 deduplication, a
@@ -18,6 +18,36 @@ local disk, and never talks to the internet on its own.
 [configuration](./doc/configuration.md), [architecture](./doc/architecture.md),
 [API](./doc/server-api.md), [Android client](./doc/android-client.md), [storage pipeline](./doc/storage-pipeline.md),
 [operations](./doc/operations.md), [security](./doc/security.md), [troubleshooting](./doc/troubleshooting.md).
+
+---
+
+## Screenshots
+
+### Android client
+
+<table>
+  <tr>
+    <td align="center" width="25%"><a href="doc/screenshots/android-dashboard.jpeg"><img src="doc/screenshots/android-dashboard.jpeg" alt="Android dashboard" width="200"></a><br><sub><b>Dashboard</b><br>back up now, queue, local cleanup</sub></td>
+    <td align="center" width="25%"><a href="doc/screenshots/android-onboarding.jpeg"><img src="doc/screenshots/android-onboarding.jpeg" alt="Android onboarding" width="200"></a><br><sub><b>Onboarding</b><br>QR scan or manual entry</sub></td>
+    <td align="center" width="25%"><a href="doc/screenshots/android-settings.jpeg"><img src="doc/screenshots/android-settings.jpeg" alt="Android backup policy" width="200"></a><br><sub><b>Settings</b><br>policy, retention, NAS path</sub></td>
+    <td align="center" width="25%"><a href="doc/screenshots/android-log.jpeg"><img src="doc/screenshots/android-log.jpeg" alt="Android upload log" width="200"></a><br><sub><b>Log</b><br>failed files and last run</sub></td>
+  </tr>
+</table>
+
+### Web Admin UI
+
+<table>
+  <tr>
+    <td align="center" width="33%"><a href="doc/screenshots/web-login.png"><img src="doc/screenshots/web-login.png" alt="Admin login" width="380"></a><br><sub><b>Sign in</b><br>single application password</sub></td>
+    <td align="center" width="33%"><a href="doc/screenshots/web-dashboard.png"><img src="doc/screenshots/web-dashboard.png" alt="Admin dashboard" width="380"></a><br><sub><b>Dashboard</b><br>NAS status, catalog, devices, activity</sub></td>
+    <td align="center" width="33%"><a href="doc/screenshots/web-devices.png"><img src="doc/screenshots/web-devices.png" alt="Devices page" width="380"></a><br><sub><b>Devices</b><br>target folder, schedule, QR onboarding</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><a href="doc/screenshots/web-assets.png"><img src="doc/screenshots/web-assets.png" alt="Archived assets" width="380"></a><br><sub><b>Assets</b><br>catalog with capture date and SHA-256</sub></td>
+    <td align="center" width="33%"><a href="doc/screenshots/web-mappings.png"><img src="doc/screenshots/web-mappings.png" alt="Staging mappings" width="380"></a><br><sub><b>Staging mappings</b><br>watched folders and post-ingest action</sub></td>
+    <td align="center" width="33%"><a href="doc/screenshots/web-activity.png"><img src="doc/screenshots/web-activity.png" alt="Activity log" width="380"></a><br><sub><b>Activity</b><br>every ingest, filtered by level/category</sub></td>
+  </tr>
+</table>
 
 ---
 
@@ -74,7 +104,7 @@ local disk, and never talks to the internet on its own.
 
 ```mermaid
 flowchart LR
-    A["3 Android phones<br/>scheduled Wi-Fi upload"] -->|"POST /api/sync/upload<br/>streamed + X-Sha256"| S
+    A["Android phones<br/>scheduled Wi-Fi upload"] -->|"POST /api/sync/upload<br/>streamed + X-Sha256"| S
     B["Desktop staging folders<br/>iCloud, Dropbox, camera"] -->|"StagingIngestWorker<br/>polling + settle delay"| S
     S["AssetStorageService<br/>.tmp staging, hash verify, dedup, rename"] --> P{"ArchivePathBuilder<br/>YYYY/MM/target folder"}
     P --> N["NAS share<br/>(SMB / UNC or cifs mount)"]

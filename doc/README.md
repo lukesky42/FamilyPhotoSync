@@ -26,7 +26,7 @@ Two pipelines write into the same archive on the NAS; a public gallery reads it 
 
 ```
                      ┌──────────────────────────────┐
- 3 Android phones ──▶│  /api/sync/upload (HTTP)     │──┐
+ N Android phones ──▶│  /api/sync/upload (HTTP)     │──┐
  (scheduled, Wi-Fi)  │  SHA-256 verified, streamed  │  │
                      └──────────────────────────────┘  │      ┌───────────────────┐
                                                        ├─────▶│ Atomic .tmp write │

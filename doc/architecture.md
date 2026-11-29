@@ -18,7 +18,7 @@
 
 ```mermaid
 flowchart LR
-    subgraph Phone["Android (3 phones)"]
+    subgraph Phone["Android phones"]
         WM["WorkManager<br/>per-device schedule"] --> ENG["SyncEngine"]
         ENG --> MS["MediaStore<br/>setRequireOriginal"]
         ENG --> OK["OkHttp<br/>streaming body"]
@@ -211,7 +211,7 @@ flowchart LR
 
 | Decision | Why | Trade-off |
 | --- | --- | --- |
-| Single in-process `SemaphoreSlim` around staging → commit | dedup/collision checks stay race-free with no distributed lock or DB transaction over SMB | uploads are serialized; fine for 3 phones + one desktop |
+| Single in-process `SemaphoreSlim` around staging → commit | dedup/collision checks stay race-free with no distributed lock or DB transaction over SMB | uploads are serialized; fine for a handful of phones + one desktop |
 | Phone computes SHA-256 before uploading | server can reject corruption and dedup without trusting the client; hash is also the dedup key | each file is read twice on the phone (hash, then upload) |
 | Hash the destination file on collision | avoids `_hash6` renames when the same photo arrives under a different name | one extra read per collision |
 | Catalog on local SSD, never SMB | SQLite needs reliable locking/WAL | the catalog is not part of the NAS backup; back it up separately |

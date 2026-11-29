@@ -1,6 +1,6 @@
 # Usage guide
 
-End-to-end walkthrough: from an empty machine to three phones backing themselves up every night.
+End-to-end walkthrough: from an empty machine to several phones backing themselves up every night.
 For the reference of every setting see [configuration.md](./configuration.md); for diagnostics see
 [troubleshooting.md](./troubleshooting.md).
 
@@ -202,7 +202,7 @@ Or copy the APK to the phone and open it (allow "install unknown apps" for the f
    (default), never delete files whose name starts with `keep`, and optionally ignore media older
    than N days (off by default). These rules live only on the phone.
 
-Repeat on all three phones. Each phone has its own token; disabling or rotating one does not affect
+Repeat on every phone. Each phone has its own token; disabling or rotating one does not affect
 the others.
 
 ---
