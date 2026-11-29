@@ -27,13 +27,19 @@ every pipeline — Android uploads, desktop staging, the gallery — resolves pa
 ## Windows service
 
 ```powershell
-dotnet publish src\FamilyPhotoSync.Server -c Release -o C:\Services\FamilyPhotoSync
-
-sc.exe create FamilyPhotoSync binPath= "C:\Services\FamilyPhotoSync\FamilyPhotoSync.Server.exe" start= auto
-sc.exe description FamilyPhotoSync "Family photo/video backup (Android + desktop staging)"
-sc.exe start FamilyPhotoSync
-sc.exe query FamilyPhotoSync
+.\scripts\production-service.ps1 -Action Install
 ```
+
+- Run PowerShell as Administrator. The default install location is `assets\production`, which is
+  gitignored; use `-InstallDirectory` to choose another deployment folder.
+- Deploy subsequent releases with
+  `.\scripts\production-service.ps1 -Action Update`. The script publishes to a temporary directory,
+  stops the service for file replacement, then starts it again.
+- Updates preserve the installed `appsettings.json` and `localdata`. A missing `appsettings.json` is
+  seeded from the publish output; a missing `localdata` is copied from
+  `src\FamilyPhotoSync.Server\localdata` when that development folder exists.
+- The script installs the service with automatic startup. Use `-ServiceName` to override the
+  default `FamilyPhotoSync` service name.
 
 - Service name: `FamilyPhotoSync` (set in `Program.cs` via `UseWindowsService`).
 - Runs as **LocalSystem** unless you set an account. Prefer a dedicated account:
@@ -98,13 +104,15 @@ user (`chmod 700`).
 
 ## Upgrade
 
-1. Stop the service: `sc.exe stop FamilyPhotoSync`.
-2. Keep the previous publish folder (rollback = point `binPath` back at it).
-3. `dotnet publish src\FamilyPhotoSync.Server -c Release -o C:\Services\FamilyPhotoSync`.
-4. Start: `sc.exe start FamilyPhotoSync`. **Migrations run automatically at startup**; check the Event
-   Log for `DatabaseBootstrapper` / migration errors and open `/healthz`.
+On Windows, run `.\scripts\production-service.ps1 -Action Update` from an elevated PowerShell
+session. The default destination is `assets\production`; `-InstallDirectory` can override it.
+The deployment preserves `appsettings.json` and `localdata`; it seeds a missing settings file from
+the publish output and copies a missing local data folder from the development `localdata` folder
+if present. **Migrations run automatically at startup**; check the Event Log for
+`DatabaseBootstrapper` / migration errors and open `/healthz`.
 
-The catalog and key ring are outside the publish folder, so publishing never touches them.
+Keep a backup before updating if rollback is required. The catalog and key ring remain outside
+ordinary publish output unless explicitly configured under `localdata`.
 
 Rolling back a migration is not supported by the app: to downgrade, restore the database file from
 backup (see below).

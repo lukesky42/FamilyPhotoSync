@@ -11,6 +11,8 @@ obj/
 ## Anchored so EF Core migrations under src/**/Data/Migrations stay tracked.
 /data/
 src/FamilyPhotoSync.Server/data/
+src/FamilyPhotoSync.Server/localdata/
+/assets/
 *.db
 *.db-shm
 *.db-wal

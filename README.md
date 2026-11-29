@@ -109,11 +109,14 @@ The test suite applies the migrations to a fresh database, so a broken migration
 ## Installing as a Windows service
 
 ```powershell
-dotnet publish src\FamilyPhotoSync.Server -c Release -o C:\Services\FamilyPhotoSync
-sc.exe create FamilyPhotoSync binPath= "C:\Services\FamilyPhotoSync\FamilyPhotoSync.Server.exe" start= auto
-sc.exe description FamilyPhotoSync "Family photo/video backup (Android + desktop staging)"
-sc.exe start FamilyPhotoSync
+.\scripts\production-service.ps1 -Action Install
 ```
+
+For later releases, run `.\scripts\production-service.ps1 -Action Update`. The default deployment
+directory is `assets\production` (gitignored); pass `-InstallDirectory` to use another location.
+Updates preserve the installed `appsettings.json` and `localdata` directory. A missing
+`appsettings.json` is seeded from the publish output; a missing `localdata` is copied from
+`src\FamilyPhotoSync.Server\localdata` if that development folder exists.
 
 The service account needs read access to the staging folders and the SMB credentials configured in
 `NasSmbPolicy`. If the account changes, re-enter the NAS/SMTP passwords in the UI (the DPAPI key
