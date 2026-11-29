@@ -6,18 +6,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import net.familyphotosync.app.data.ServerConfig
 import net.familyphotosync.app.work.SchedulePlanner
 import java.time.Duration
 
@@ -38,7 +46,12 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 InfoRow("Device name", config?.deviceName ?: "not enrolled")
                 InfoRow("Server", config?.serverUrl ?: "—")
                 InfoRow("Retention", "${config?.retentionDays ?: 0} day(s) after server verification")
+                InfoRow("Keep on device", "${viewModel.localPolicy.keepDays} day(s) minimum (phone)")
                 InfoRow("Confirmed items", viewModel.verifiedCount.toString())
+
+                HorizontalDivider()
+
+                NasTargetEditor(viewModel, config)
             }
         }
 
@@ -94,6 +107,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
             }
         }
 
+        LocalPolicyCard(viewModel)
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
                 onClick = { viewModel.scheduleBackgroundSync() },
@@ -131,6 +146,122 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 )
                 HorizontalDivider()
                 Text("Android 8.0 (API 26) or newer", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NasTargetEditor(viewModel: MainViewModel, config: ServerConfig?) {
+    val saved = config?.targetNasRoot
+    var value by remember(saved) { mutableStateOf(saved.orEmpty()) }
+    val effective = config?.targetNasRootEffective
+    val leaf = config?.targetSubfolder ?: config?.deviceName
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "NAS target path",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        OutlinedTextField(
+            value = value,
+            onValueChange = { value = it },
+            label = { Text("Full path for this phone") },
+            supportingText = {
+                Text(
+                    buildString {
+                        append("Files land in the chosen path + {yyyy}/{MM}")
+                        if (!leaf.isNullOrBlank()) append("/").append(leaf)
+                        append(".")
+                        if (!effective.isNullOrBlank()) append(" Currently: ").append(effective).append(".")
+                        append(" Blank = the NAS share from the server Settings.")
+                    },
+                )
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { viewModel.saveNasTargetRoot(value) },
+                enabled = config != null,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Save NAS path")
+            }
+
+            OutlinedButton(
+                onClick = {
+                    value = ""
+                    viewModel.saveNasTargetRoot("")
+                },
+                enabled = config != null,
+            ) {
+                Text("Use default")
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalPolicyCard(viewModel: MainViewModel) {
+    val policy = viewModel.localPolicy
+    var prefix by remember(policy) { mutableStateOf(policy.skipPrefix) }
+    var keepDays by remember(policy) { mutableStateOf(policy.keepDays.toString()) }
+    var ignoreOlder by remember(policy) { mutableStateOf(policy.ignoreOlderThanDays.toString()) }
+
+    Card {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("On this phone", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "These rules are stored on this device only; the server cannot change them.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            OutlinedTextField(
+                value = prefix,
+                onValueChange = { prefix = it },
+                label = { Text("Keep prefix") },
+                supportingText = {
+                    Text("Files whose name starts with this prefix are never deleted. Empty disables it.")
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+                value = keepDays,
+                onValueChange = { keepDays = it },
+                label = { Text("Keep the newest photos for (days)") },
+                supportingText = {
+                    Text("Verified copies younger than this stay on the phone. 0 = no phone-side minimum.")
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+                value = ignoreOlder,
+                onValueChange = { ignoreOlder = it },
+                label = { Text("Ignore media older than (days)") },
+                supportingText = {
+                    Text("Blank or -1 = off; older media is not scanned or uploaded at all.")
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Button(
+                onClick = { viewModel.saveLocalPolicy(prefix, keepDays, ignoreOlder) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Save on-device policy")
             }
         }
     }

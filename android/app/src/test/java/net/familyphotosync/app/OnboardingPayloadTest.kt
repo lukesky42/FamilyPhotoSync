@@ -17,7 +17,7 @@ class OnboardingPayloadTest {
     @Test
     fun parses_the_payload_emitted_by_the_server_qr() {
         // Shape produced by AndroidDeviceService.BuildQrPayload on the server.
-        val raw = """{"v":1,"name":"LucaPhone","url":"http://192.168.1.50:5080","token":"abc123","retentionDays":10}"""
+        val raw = """{"v":1,"name":"LucaPhone","url":"http://192.168.1.50:5080","token":"abc123","retentionDays":10,"targetNasRoot":"\\\\192.168.1.50\\FamilyPhotos\\Luca","targetSubfolder":"LucaPhone"}"""
 
         val payload = json.decodeFromString<OnboardingPayload>(raw)
 
@@ -26,6 +26,18 @@ class OnboardingPayloadTest {
         assertEquals("http://192.168.1.50:5080", payload.url)
         assertEquals("abc123", payload.token)
         assertEquals(10, payload.retentionDays)
+        assertEquals("\\\\192.168.1.50\\FamilyPhotos\\Luca", payload.targetNasRoot)
+        assertEquals("LucaPhone", payload.targetSubfolder)
+    }
+
+    @Test
+    fun a_payload_without_the_nas_path_uses_the_server_default() {
+        val raw = """{"v":1,"name":"Realme","url":"http://nas:5080","token":"t"}"""
+
+        val payload = json.decodeFromString<OnboardingPayload>(raw)
+
+        assertNull(payload.targetNasRoot)
+        assertNull(payload.targetSubfolder)
     }
 
     @Test

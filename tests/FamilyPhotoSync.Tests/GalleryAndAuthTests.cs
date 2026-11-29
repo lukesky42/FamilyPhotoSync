@@ -1,5 +1,6 @@
 ﻿using System.Net;
 using System.Text.RegularExpressions;
+using FamilyPhotoSync.Server.Infrastructure;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace FamilyPhotoSync.Tests;
@@ -21,11 +22,12 @@ public sealed class GalleryFactory : FamilyPhotoSyncAppFactory
 {
     public const string RootFileName = "IMG_root.png";
     public const string DeviceFileName = "IMG_device.png";
+    public const string TestPhoneFileName = "IMG_testphone.png";
     public const string BigPhotoFileName = "IMG_big.jpg";
     public const string RotatedPhotoFileName = "IMG_rotated.jpg";
 
     /// <summary>Media files written to 2026/11 — the staging file and notes.txt must not be counted.</summary>
-    public const int NovemberFileCount = 4;
+    public const int NovemberFileCount = 5;
 
     // 1×1 PNG.
     private const string OnePixelPngBase64 =
@@ -36,6 +38,7 @@ public sealed class GalleryFactory : FamilyPhotoSyncAppFactory
     {
         var root = ArchiveRoot!;
         WriteFile(Path.Combine(root, "2026", "11", "LucaPhone", DeviceFileName));
+        WriteFile(Path.Combine(root, "2026", "11", "TestPhone", TestPhoneFileName));
         WriteFile(Path.Combine(root, "2026", "11", RootFileName));
         WriteFile(Path.Combine(root, "2026", "10", "LucaPhone", "IMG_october.png"));
         WriteBigPhoto(Path.Combine(root, "2026", "11", "LucaPhone", BigPhotoFileName));
@@ -236,6 +239,33 @@ public sealed class GalleryTests : IClassFixture<GalleryFactory>
         var filtered = await _client.GetStringAsync("/Gallery/Month?year=2026&month=11&folder=LucaPhone");
         Assert.Contains("IMG_device.png", filtered);
         Assert.DoesNotContain("IMG_root.png", filtered);
+    }
+
+    [Fact]
+    public async Task The_gallery_filters_months_by_target_subfolder()
+    {
+        var page = await _client.GetStringAsync("/Gallery?folder=LucaPhone");
+
+        Assert.Contains("All folders", page);
+        Assert.Contains("TestPhone", page);
+        // LucaPhone has three November files and one October file; root and TestPhone files are excluded.
+        Assert.Contains("3 file(s)", page);
+        Assert.Contains("1 file(s)", page);
+    }
+
+    [Fact]
+    public async Task A_month_can_be_filtered_to_one_device_or_the_root()
+    {
+        var testPhone = await _client.GetStringAsync("/Gallery/Month?year=2026&month=11&folder=TestPhone");
+        Assert.Contains(GalleryFactory.TestPhoneFileName, testPhone);
+        Assert.DoesNotContain(GalleryFactory.DeviceFileName, testPhone);
+        Assert.DoesNotContain(GalleryFactory.RootFileName, testPhone);
+
+        var rootToken = Uri.EscapeDataString(ArchiveBrowser.RootFolderToken);
+        var root = await _client.GetStringAsync($"/Gallery/Month?year=2026&month=11&folder={rootToken}");
+        Assert.Contains(GalleryFactory.RootFileName, root);
+        Assert.DoesNotContain(GalleryFactory.DeviceFileName, root);
+        Assert.DoesNotContain(GalleryFactory.TestPhoneFileName, root);
     }
 
     [Fact]

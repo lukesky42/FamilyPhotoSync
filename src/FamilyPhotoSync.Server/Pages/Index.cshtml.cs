@@ -74,7 +74,7 @@ public sealed class IndexModel(
 
     public async Task<IActionResult> OnPostRunStagingAsync(CancellationToken cancellationToken)
     {
-        var summaries = await stagingRunner.RunAllAsync(cancellationToken);
+        var summaries = await stagingRunner.RunAllAsync(cancellationToken, alwaysNotify: true);
 
         if (summaries.Count == 0)
         {

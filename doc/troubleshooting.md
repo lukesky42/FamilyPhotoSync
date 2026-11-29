@@ -246,8 +246,10 @@ The catalog key is `(SourceLabel, Sha256Hash)`.
 ## Local cleanup on the phone
 
 - Requires the file to be confirmed by the server. The automatic reminder also needs
-  `retentionDays > 0` and a capture date older than the horizon; the manual
-  **Delete verified copies** button has no retention condition.
+  `retentionDays > 0` and a capture date older than the effective window
+  (`max(server retention, phone keep days)`, phone keep days default 60). The manual
+  **Delete verified copies** button only applies the phone keep window, and files matching the keep
+  prefix are never offered.
 - Android 11+ always shows one system dialog; declining it changes nothing (the ledger keeps the items).
 - Files deleted outside the app leave stale ledger entries — harmless (the keys never match again).
 
@@ -257,7 +259,9 @@ The catalog key is `(SourceLabel, Sha256Hash)`.
 
 | Symptom | Check |
 | --- | --- |
-| No mail at all | `Digest:Enabled = true`; Activity category `Digest`; log `Daily digest skipped: SMTP or recipients are not configured.` |
+| No mail at all | `Digest:NotifyOnSync` (sync reports) or `Digest:Enabled` (daily digest); SMTP host + recipients saved in **Settings**; log `Sync report mail skipped … SMTP or recipients are not configured.` |
+| No sync report after a phone backup | The phone must run the current app version (it posts `/api/sync/report` after each pass); `Digest:NotifyOnSync` must be `true`; check the server log for *Sync report mail … could not be sent.* |
+| No mail after an automatic staging pass | Automatic passes report only when files were actually stored; **Run now** / **Run staging pass now** always reports |
 | **Send test e-mail** fails | Error is shown in the red banner (server response text; never the password) |
 | Authentication failures | Use port 587 + STARTTLS, or 465 + "SSL on connect" — not both |
 | Mail delivered but empty | The 24 h window had no activity; the digest still reports totals and mapping status |

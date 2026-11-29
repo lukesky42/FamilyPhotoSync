@@ -161,6 +161,7 @@ public sealed class AdminPagesTests : IClassFixture<FamilyPhotoSyncAppFactory>
             ["Form.Name"] = "EnrolledFromUi",
             ["Form.PlatformLabel"] = "Samsung Galaxy S23",
             ["Form.TargetSubfolder"] = "Family/Enrolled",
+            ["Form.TargetNasRoot"] = @"\\192.168.1.50\FamilyPhotos\UI",
             ["Form.ScheduleEnabled"] = "true",
             ["Form.ScheduleFrequency"] = "Weekly",
             ["Form.ScheduleDayOfWeek"] = "3",
@@ -175,6 +176,7 @@ public sealed class AdminPagesTests : IClassFixture<FamilyPhotoSyncAppFactory>
         var device = Assert.Single(devices, d => d.Name == "EnrolledFromUi");
 
         Assert.Equal("Family/Enrolled", device.TargetSubfolder);
+        Assert.Equal(@"\\192.168.1.50\FamilyPhotos\UI", device.TargetNasRoot);
         Assert.True(device.ScheduleEnabled);
         Assert.Equal(FamilyPhotoSync.Core.Data.ScheduleFrequency.Weekly, device.ScheduleFrequency);
         Assert.Equal(3, device.ScheduleDayOfWeek);
@@ -202,6 +204,65 @@ public sealed class AdminPagesTests : IClassFixture<FamilyPhotoSyncAppFactory>
         var device = Assert.Single(devices, d => d.Name == "RootPhone");
 
         Assert.Equal(string.Empty, device.TargetSubfolder);
+    }
+
+    [Fact]
+    public async Task Editing_a_month_root_device_keeps_it_at_the_root()
+    {
+        var devices = _factory.GetService<IAndroidDeviceService>();
+        var enrollment = await devices.CreateAsync(new DeviceUpsert(
+            Name: "RootEditPhone",
+            PlatformLabel: "Pixel",
+            TargetSubfolder: "/",
+            RetentionDaysOverride: null,
+            IsEnabled: true,
+            ScheduleEnabled: false,
+            ScheduleFrequency: FamilyPhotoSync.Core.Data.ScheduleFrequency.Daily,
+            ScheduleHour: 2,
+            ScheduleMinute: 0,
+            ScheduleDayOfWeek: 0));
+
+        var page = await _client.GetStringAsync($"/Devices/Edit?id={enrollment.DeviceId}");
+        var token = ExtractAntiforgeryToken(page);
+
+        var response = await _client.PostAsync("/Devices/Edit", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Form.Id"] = enrollment.DeviceId.ToString(),
+            ["Form.Name"] = "RootEditPhone",
+            ["Form.PlatformLabel"] = "Pixel",
+            ["Form.TargetSubfolder"] = "",
+            ["Form.StoreInMonthRoot"] = "true",
+            ["Form.IsEnabled"] = "true"
+        }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var device = await devices.GetAsync(enrollment.DeviceId);
+        Assert.Equal(string.Empty, device!.TargetSubfolder);
+    }
+
+    [Fact]
+    public async Task Device_enrolment_rejects_an_invalid_nas_path()
+    {
+        var page = await _client.GetStringAsync("/Devices/Edit");
+        var token = ExtractAntiforgeryToken(page);
+
+        var response = await _client.PostAsync("/Devices/Edit", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Form.Id"] = "0",
+            ["Form.Name"] = "BadNasPathPhone",
+            ["Form.PlatformLabel"] = "Pixel",
+            ["Form.TargetNasRoot"] = @"FamilyPhotos\Luca",
+            ["Form.IsEnabled"] = "true"
+        }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("NAS target path is invalid", await response.Content.ReadAsStringAsync());
+
+        var devices = await _factory.GetService<IAndroidDeviceService>().ListAsync();
+        Assert.DoesNotContain(devices, d => d.Name == "BadNasPathPhone");
     }
 
     [Fact]

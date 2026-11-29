@@ -42,6 +42,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IStagingIngestRunner, StagingIngestRunner>();
 
         services.AddSingleton<IEmailSender, MailKitEmailSender>();
+        services.AddSingleton<ISyncNotificationService, SyncNotificationService>();
         services.AddSingleton<IDigestService, DigestService>();
 
         if (OperatingSystem.IsWindows())

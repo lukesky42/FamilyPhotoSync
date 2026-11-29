@@ -10,7 +10,8 @@
   path after the hash/dedup checks pass.
 - **One household, one LAN, one archive.** No cluster, no queue, no external database — a single
   process, SQLite on local disk, SMB to the NAS.
-- **Unattended operation.** Background workers plus a daily digest; the UI is for setup and
+- **Unattended operation.** Background workers, a sync report e-mail after every pass and an optional
+  daily digest; the UI is for setup and
   troubleshooting.
 
 ## Component view
@@ -47,6 +48,7 @@ flowchart LR
     end
 
     OK -->|"POST /api/sync/upload"| API
+    OK -->|"POST /api/sync/report"| API
     SRC --> SW
     API --> ST
     SW --> ST
@@ -59,6 +61,8 @@ flowchart LR
     UI --> SET --> DB
     NW --> SMB
     NW --> DB
+    API -->|"sync report"| MAIL
+    SW -->|"sync report"| MAIL
     DW --> DB
     DW --> MAIL
     SET -.->|"encrypted"| DB
@@ -69,7 +73,7 @@ flowchart LR
 | Host / composition | [`Program.cs`](../src/FamilyPhotoSync.Server/Program.cs), [`ServiceCollectionExtensions.cs`](../src/FamilyPhotoSync.Core/ServiceCollectionExtensions.cs) |
 | Inbound HTTP | [`SyncApi`](../src/FamilyPhotoSync.Server/Api/SyncApi.cs), [`GalleryApi`](../src/FamilyPhotoSync.Server/Api/GalleryApi.cs), [`Pages`](../src/FamilyPhotoSync.Server/Pages) |
 | Auth | [`AdminAuthOptions`](../src/FamilyPhotoSync.Core/Options/AdminAuthOptions.cs), [`AdminAuthRequirement`](../src/FamilyPhotoSync.Server/Infrastructure/AdminAuthRequirement.cs) (fallback policy), Razor Pages `/Login` |
-| Orchestration | [`StagingIngestRunner`](../src/FamilyPhotoSync.Core/Services/StagingIngestRunner.cs), [`NasMonitorService`](../src/FamilyPhotoSync.Core/Services/NasMonitorService.cs), [`DigestService`](../src/FamilyPhotoSync.Core/Services/DigestService.cs) |
+| Orchestration | [`StagingIngestRunner`](../src/FamilyPhotoSync.Core/Services/StagingIngestRunner.cs), [`NasMonitorService`](../src/FamilyPhotoSync.Core/Services/NasMonitorService.cs), [`DigestService`](../src/FamilyPhotoSync.Core/Services/DigestService.cs), [`SyncNotificationService`](../src/FamilyPhotoSync.Core/Services/SyncNotificationService.cs) |
 | Domain / IO | [`AssetStorageService`](../src/FamilyPhotoSync.Core/Storage/AssetStorageService.cs), [`ArchivePathBuilder`](../src/FamilyPhotoSync.Core/Storage/ArchivePathBuilder.cs), [`MediaDateResolver`](../src/FamilyPhotoSync.Core/Storage/MediaDateResolver.cs), [`NasPath`](../src/FamilyPhotoSync.Core/Storage/NasPath.cs), [`ISmbSessionManager`](../src/FamilyPhotoSync.Core/Smb/ISmbSessionManager.cs) |
 | Gallery | [`ArchiveBrowser`](../src/FamilyPhotoSync.Server/Infrastructure/ArchiveBrowser.cs) (path sandbox), [`ThumbnailService`](../src/FamilyPhotoSync.Server/Infrastructure/ThumbnailService.cs) (SkiaSharp + disk cache) |
 | Cross-cutting | [`ActivityLog`](../src/FamilyPhotoSync.Core/Services/ActivityLog.cs), [`SecretProtector`](../src/FamilyPhotoSync.Core/Security/SecretProtector.cs), [`AppSettingsStore`](../src/FamilyPhotoSync.Core/Services/AppSettingsStore.cs) |
@@ -227,7 +231,7 @@ flowchart LR
 | File locked while staging | skipped this pass (`failed`), retried next poll |
 | Process killed mid-upload | `.tmp` remains; swept after 6 h |
 | DB write fails after the file move | file stays on the NAS, error logged; a retry re-detects it as duplicate by content |
-| SMTP failure | digest worker logs, waits 5 min, retries; other work continues |
+| SMTP failure | digest worker logs, waits 5 min, retries; sync reports log the failure and the sync continues |
 | Invalid device token (401) | phone stops the pass and asks to re-scan the QR |
 
 ## Extension points

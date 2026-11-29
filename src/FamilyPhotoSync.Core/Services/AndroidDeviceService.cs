@@ -2,11 +2,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FamilyPhotoSync.Core.Data;
+using FamilyPhotoSync.Core.Options;
 using FamilyPhotoSync.Core.Security;
 using FamilyPhotoSync.Core.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace FamilyPhotoSync.Core.Services;
 
@@ -23,7 +25,8 @@ public sealed record DeviceUpsert(
     ScheduleFrequency ScheduleFrequency,
     int ScheduleHour,
     int ScheduleMinute,
-    int ScheduleDayOfWeek);
+    int ScheduleDayOfWeek,
+    string? TargetNasRoot = null);
 
 public interface IAndroidDeviceService
 {
@@ -48,6 +51,13 @@ public interface IAndroidDeviceService
 
     Task<bool> SetEnabledAsync(int deviceId, bool enabled, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Changes the device's full NAS target root (blank = use the global share). Returns the updated
+    /// device, or <c>null</c> when it does not exist; throws <see cref="ArgumentException"/> when the
+    /// path is not an allowed absolute target.
+    /// </summary>
+    Task<AndroidDevice?> UpdateTargetNasRootAsync(int deviceId, string? targetNasRoot, CancellationToken cancellationToken = default);
+
     Task<bool> DeleteAsync(int deviceId, CancellationToken cancellationToken = default);
 
     Task TouchAsync(int deviceId, bool afterUpload, CancellationToken cancellationToken = default);
@@ -58,6 +68,7 @@ public interface IAndroidDeviceService
 public sealed class AndroidDeviceService(
     IServiceScopeFactory scopeFactory,
     ISecretProtector protector,
+    IOptionsMonitor<AssetStorageOptions> storageOptions,
     TimeProvider timeProvider,
     ILogger<AndroidDeviceService> logger) : IAndroidDeviceService
 {
@@ -111,6 +122,7 @@ public sealed class AndroidDeviceService(
             Name = values.Name,
             PlatformLabel = values.PlatformLabel,
             TargetSubfolder = values.TargetSubfolder,
+            TargetNasRoot = values.TargetNasRoot,
             ProtectedToken = protector.Protect(token),
             IsEnabled = values.IsEnabled,
             RetentionDaysOverride = values.RetentionDaysOverride,
@@ -154,6 +166,7 @@ public sealed class AndroidDeviceService(
         device.Name = values.Name;
         device.PlatformLabel = values.PlatformLabel;
         device.TargetSubfolder = values.TargetSubfolder;
+        device.TargetNasRoot = values.TargetNasRoot;
         device.RetentionDaysOverride = values.RetentionDaysOverride;
         device.IsEnabled = values.IsEnabled;
         device.ScheduleEnabled = values.ScheduleEnabled;
@@ -166,7 +179,7 @@ public sealed class AndroidDeviceService(
         return true;
     }
 
-    private static DeviceUpsert Validate(DeviceUpsert request)
+    private DeviceUpsert Validate(DeviceUpsert request)
     {
         var name = request.Name?.Trim() ?? string.Empty;
         if (name.Length == 0)
@@ -197,11 +210,33 @@ public sealed class AndroidDeviceService(
             Name = name,
             PlatformLabel = request.PlatformLabel?.Trim() ?? string.Empty,
             TargetSubfolder = subfolder,
+            TargetNasRoot = NormalizeTargetNasRoot(request.TargetNasRoot),
             ScheduleHour = Math.Clamp(request.ScheduleHour, 0, 23),
             ScheduleMinute = Math.Clamp(request.ScheduleMinute, 0, 59),
             ScheduleDayOfWeek = Math.Clamp(request.ScheduleDayOfWeek, 0, 6),
             RetentionDaysOverride = request.RetentionDaysOverride is { } days ? Math.Max(0, days) : null
         };
+    }
+
+    /// <summary>
+    /// Blank/null means "use the global NAS share"; otherwise an absolute UNC path (or a fully
+    /// qualified local path when <c>AssetStorage:AllowNonUncTargets</c> is set).
+    /// </summary>
+    private string? NormalizeTargetNasRoot(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = Path.TrimEndingDirectorySeparator(raw.Trim());
+        var error = NasPath.GetValidationError(trimmed, storageOptions.CurrentValue.AllowNonUncTargets);
+        if (error is not null)
+        {
+            throw new ArgumentException($"The NAS target path is invalid: {error}", nameof(raw));
+        }
+
+        return trimmed;
     }
 
     public async Task<AndroidDevice?> GetAsync(int deviceId, CancellationToken cancellationToken = default)
@@ -301,6 +336,32 @@ public sealed class AndroidDeviceService(
         return true;
     }
 
+    public async Task<AndroidDevice?> UpdateTargetNasRootAsync(
+        int deviceId,
+        string? targetNasRoot,
+        CancellationToken cancellationToken = default)
+    {
+        var normalized = NormalizeTargetNasRoot(targetNasRoot);
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<FamilyPhotoSyncDbContext>();
+        var device = await db.AndroidDevices.FirstOrDefaultAsync(d => d.Id == deviceId, cancellationToken).ConfigureAwait(false);
+        if (device is null)
+        {
+            return null;
+        }
+
+        device.TargetNasRoot = normalized;
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        logger.LogInformation(
+            "Device {Device} target NAS root set to {TargetRoot}.",
+            device.Name,
+            normalized ?? "(server default)");
+
+        return device;
+    }
+
     public async Task<bool> DeleteAsync(int deviceId, CancellationToken cancellationToken = default)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
@@ -344,7 +405,9 @@ public sealed class AndroidDeviceService(
             name = device.Name,
             url = serverUrl.TrimEnd('/'),
             token,
-            retentionDays = device.RetentionDaysOverride
+            retentionDays = device.RetentionDaysOverride,
+            targetNasRoot = device.TargetNasRoot,
+            targetSubfolder = device.TargetSubfolder ?? device.Name
         };
 
         return JsonSerializer.Serialize(payload);

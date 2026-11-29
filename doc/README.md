@@ -47,7 +47,7 @@ Two pipelines write into the same archive on the NAS; a public gallery reads it 
 | Server | [`src/FamilyPhotoSync.Server`](../src/FamilyPhotoSync.Server) | ASP.NET Core host: Razor Pages admin UI (cookie auth), Android API, public gallery, background workers |
 | Android client | [`android`](../android) | Kotlin/Compose app: optional scheduled streaming uploads, QR onboarding, manual backup/cleanup, upload log |
 | Tests | [`tests/FamilyPhotoSync.Tests`](../tests/FamilyPhotoSync.Tests) | xUnit: pipeline, path rules, API, admin pages, auth, gallery |
-| Client tests | [`android/app/src/test`](../android/app/src/test) | JVM tests: payload parsing, schedule arithmetic, ledger keys |
+| Client tests | [`android/app/src/test`](../android/app/src/test) | JVM tests: payload parsing, schedule arithmetic, ledger keys, on-device retention policy |
 
 ## Requirement coverage
 
@@ -59,15 +59,17 @@ Two pipelines write into the same archive on the NAS; a public gallery reads it 
 | §3.2 date routing by EXIF creation date — `{YYYY}/{MM}/{target}` (month layout), `{YYYY}/{MM}/{DD}` optional | [`Storage/MediaDateResolver.cs`](../src/FamilyPhotoSync.Core/Storage/MediaDateResolver.cs), [`Storage/ArchivePathBuilder.cs`](../src/FamilyPhotoSync.Core/Storage/ArchivePathBuilder.cs) |
 | §3.3 `.tmp` staging, streaming SHA-256, `422` on mismatch, dedup, `_hash6` collision rename, atomic commit | [`Storage/AssetStorageService.cs`](../src/FamilyPhotoSync.Core/Storage/AssetStorageService.cs) |
 | §4 Multi-folder staging ingestor with mappings, settle delay, post-ingest action | [`Services/StagingIngestRunner.cs`](../src/FamilyPhotoSync.Core/Services/StagingIngestRunner.cs) |
-| Daily e-mail digest | [`Services/DigestService.cs`](../src/FamilyPhotoSync.Core/Services/DigestService.cs) |
+| E-mail: sync report after every pass, optional daily digest | [`Services/SyncNotificationService.cs`](../src/FamilyPhotoSync.Core/Services/SyncNotificationService.cs), [`Services/DigestService.cs`](../src/FamilyPhotoSync.Core/Services/DigestService.cs) |
 | Admin UI behind an application password | [`Infrastructure/AdminAuthRequirement.cs`](../src/FamilyPhotoSync.Server/Infrastructure/AdminAuthRequirement.cs), [`Pages/Login.cshtml`](../src/FamilyPhotoSync.Server/Pages/Login.cshtml) |
 | Per-device target folder + schedule (daily/weekly) | [`Pages/Devices/Edit.cshtml`](../src/FamilyPhotoSync.Server/Pages/Devices/Edit.cshtml) |
 | Public gallery with preview and download | [`Pages/Gallery`](../src/FamilyPhotoSync.Server/Pages/Gallery), [`Api/GalleryApi.cs`](../src/FamilyPhotoSync.Server/Api/GalleryApi.cs) |
+| Gallery filter by target subfolder (all / root / LucaPhone…) | [`Infrastructure/ArchiveBrowser.cs`](../src/FamilyPhotoSync.Server/Infrastructure/ArchiveBrowser.cs) |
 | Web Admin UI | [`src/FamilyPhotoSync.Server/Pages`](../src/FamilyPhotoSync.Server/Pages) |
 
 ## Conventions used in these docs
 
 - `{TargetNasRoot}` is the root of the archive, e.g. `\\192.168.1.50\FamilyPhotos` (or the local mount).
+  A device may override it with `AndroidDevice.TargetNasRoot`; staging mappings always have their own.
 - `{TargetSubfolder}` is the per-device/per-mapping folder under `{YYYY}/{MM}` — `AndroidDevice.TargetSubfolder`
   or `StagingMapping.TargetDeviceLabel`. It may be empty (month root) or nested (`Family/Luca`).
 - Times: "capture time" values are wall-clock and used verbatim for folder names; operational

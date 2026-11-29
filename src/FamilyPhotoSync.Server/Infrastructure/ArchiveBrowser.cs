@@ -8,10 +8,20 @@ namespace FamilyPhotoSync.Server.Infrastructure;
 
 public sealed record ArchiveMonthSummary(int Year, int Month, int FileCount, long TotalBytes);
 
+/// <summary>
+/// Files grouped by year/month plus the target subfolders (device labels) present in the archive.
+/// <paramref name="TotalFiles"/> counts every media file, ignoring any filter.
+/// </summary>
+public sealed record ArchiveSummary(
+    IReadOnlyList<ArchiveMonthSummary> Months,
+    IReadOnlyList<string> Subfolders,
+    int TotalFiles);
+
+/// <summary>A media file inside the archive; <paramref name="Subfolder"/> is the target folder under the date folders (empty for the root).</summary>
 public sealed record ArchiveEntry(
     string RelativePath,
     string FileName,
-    string Folder,
+    string Subfolder,
     long SizeBytes,
     DateTime LastWriteLocal,
     bool IsVideo,
@@ -25,9 +35,17 @@ public sealed record ArchiveFileHandle(Stream Content, string ContentType, strin
 /// </summary>
 public interface IArchiveBrowser
 {
-    Task<IReadOnlyList<ArchiveMonthSummary>> ListMonthsAsync(CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Months and available target subfolders. <paramref name="subfolder"/> filters the month counts:
+    /// <c>null</c> = every folder, <c>""</c> = the date-folder root, otherwise a subfolder value.
+    /// </summary>
+    Task<ArchiveSummary> GetSummaryAsync(string? subfolder = null, CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<ArchiveEntry>> ListMonthAsync(int year, int month, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ArchiveEntry>> ListMonthAsync(
+        int year,
+        int month,
+        string? subfolder = null,
+        CancellationToken cancellationToken = default);
 
     Task<ArchiveFileHandle?> OpenAsync(string? relativePath, CancellationToken cancellationToken = default);
 
@@ -45,15 +63,36 @@ public sealed class ArchiveBrowser(
     private static readonly string[] PreviewableExtensions = [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"];
     private static readonly TimeSpan NasStatusFreshness = TimeSpan.FromMinutes(2);
 
-    public async Task<IReadOnlyList<ArchiveMonthSummary>> ListMonthsAsync(CancellationToken cancellationToken = default)
+    /// <summary>Token used in gallery URLs for "files directly under the date folders".</summary>
+    public const string RootFolderToken = "(root)";
+
+    /// <summary>
+    /// Maps a gallery <c>folder</c> query value to a subfolder filter: <c>null</c> = all folders,
+    /// <c>""</c> = the date-folder root, otherwise the subfolder value itself.
+    /// </summary>
+    public static string? NormalizeFolderFilter(string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return null;
+        }
+
+        var value = folder.Trim().Replace('\\', '/').Trim('/');
+        return string.Equals(value, RootFolderToken, StringComparison.OrdinalIgnoreCase) ? string.Empty : value;
+    }
+
+    public async Task<ArchiveSummary> GetSummaryAsync(string? subfolder = null, CancellationToken cancellationToken = default)
     {
         var root = await EnsureRootAsync(cancellationToken).ConfigureAwait(false);
         if (root is null || !Directory.Exists(root))
         {
-            return [];
+            return new ArchiveSummary([], [], 0);
         }
 
+        var filter = NormalizeFolderFilter(subfolder);
         var months = new List<ArchiveMonthSummary>();
+        var subfolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var totalFiles = 0;
 
         foreach (var yearDirectory in SafeDirectories(root))
         {
@@ -69,30 +108,54 @@ public sealed class ArchiveBrowser(
                     continue;
                 }
 
-                var files = SafeFiles(monthDirectory)
-                    .Where(f => MediaFileTypes.IsKnownMedia(Path.GetExtension(f)))
-                    .ToList();
+                var fileCount = 0;
+                long totalBytes = 0;
 
-                if (files.Count == 0)
+                foreach (var file in SafeFiles(monthDirectory))
+                {
+                    if (!MediaFileTypes.IsKnownMedia(Path.GetExtension(file)))
+                    {
+                        continue;
+                    }
+
+                    totalFiles++;
+                    var fileFolder = SubfolderFor(root, file);
+                    subfolders.Add(fileFolder);
+
+                    if (filter is not null && !string.Equals(fileFolder, filter, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    fileCount++;
+                    totalBytes += SafeLength(file);
+                }
+
+                if (fileCount == 0)
                 {
                     continue;
                 }
 
-                months.Add(new ArchiveMonthSummary(
-                    year,
-                    month,
-                    files.Count,
-                    files.Sum(f => SafeLength(f))));
+                months.Add(new ArchiveMonthSummary(year, month, fileCount, totalBytes));
             }
         }
 
-        return months
-            .OrderByDescending(m => m.Year)
-            .ThenByDescending(m => m.Month)
-            .ToList();
+        return new ArchiveSummary(
+            months
+                .OrderByDescending(m => m.Year)
+                .ThenByDescending(m => m.Month)
+                .ToList(),
+            subfolders
+                .OrderBy(f => f.Length == 0 ? " " : f, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+            totalFiles);
     }
 
-    public async Task<IReadOnlyList<ArchiveEntry>> ListMonthAsync(int year, int month, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ArchiveEntry>> ListMonthAsync(
+        int year,
+        int month,
+        string? subfolder = null,
+        CancellationToken cancellationToken = default)
     {
         var root = await EnsureRootAsync(cancellationToken).ConfigureAwait(false);
         if (root is null || year is < 1990 or > 2200 || month is < 1 or > 12)
@@ -106,6 +169,7 @@ public sealed class ArchiveBrowser(
             return [];
         }
 
+        var filter = NormalizeFolderFilter(subfolder);
         var entries = new List<ArchiveEntry>();
 
         foreach (var file in SafeFiles(monthDirectory))
@@ -116,16 +180,18 @@ public sealed class ArchiveBrowser(
                 continue;
             }
 
+            var fileFolder = SubfolderFor(root, file);
+            if (filter is not null && !string.Equals(fileFolder, filter, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-            var folder = Path.GetDirectoryName(relative)?.Replace('\\', '/') ?? string.Empty;
-            // Strip the yyyy/MM prefix so the UI shows the device/source folder only.
-            var parts = folder.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            var label = parts.Length > 2 ? string.Join('/', parts[2..]) : string.Empty;
 
             entries.Add(new ArchiveEntry(
                 relative,
                 Path.GetFileName(file),
-                label,
+                fileFolder,
                 SafeLength(file),
                 SafeLastWrite(file),
                 MediaFileTypes.Classify(extension) == Core.Data.MediaKind.Video,
@@ -246,6 +312,43 @@ public sealed class ArchiveBrowser(
         }
 
         return settings.ShareRoot.TrimEnd('\\');
+    }
+
+    private static string SubfolderFor(string root, string file)
+    {
+        var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+        var directory = Path.GetDirectoryName(relative)?.Replace('\\', '/') ?? string.Empty;
+        return ExtractSubfolder(directory);
+    }
+
+    /// <summary>
+    /// Strips the leading date segments (<c>yyyy</c>, <c>MM</c> and the optional <c>dd</c>) so the
+    /// Month and Day layouts both map a file to the same target subfolder.
+    /// </summary>
+    public static string ExtractSubfolder(string relativeDirectory)
+    {
+        var parts = relativeDirectory.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var index = 0;
+
+        if (index < parts.Length && parts[index].Length == 4 &&
+            int.TryParse(parts[index], out var year) && year is >= 1990 and <= 2200)
+        {
+            index++;
+        }
+
+        if (index < parts.Length && parts[index].Length == 2 &&
+            int.TryParse(parts[index], out var month) && month is >= 1 and <= 12)
+        {
+            index++;
+        }
+
+        if (index < parts.Length && parts[index].Length == 2 &&
+            int.TryParse(parts[index], out var day) && day is >= 1 and <= 31)
+        {
+            index++;
+        }
+
+        return string.Join('/', parts[index..]);
     }
 
     private static IEnumerable<string> SafeDirectories(string path)

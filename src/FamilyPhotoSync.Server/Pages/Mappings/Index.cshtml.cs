@@ -56,7 +56,7 @@ public sealed class MappingsIndexModel(
 
     public async Task<IActionResult> OnPostRunAsync(int id, CancellationToken cancellationToken)
     {
-        var summary = await runner.RunMappingAsync(id, cancellationToken);
+        var summary = await runner.RunMappingAsync(id, cancellationToken, alwaysNotify: true);
 
         if (summary.Error is not null)
         {

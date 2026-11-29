@@ -28,9 +28,9 @@ public sealed record StagingIngestSummary(
 /// <summary>One polling pass over the configured desktop staging folders (spec §4).</summary>
 public interface IStagingIngestRunner
 {
-    Task<IReadOnlyList<StagingIngestSummary>> RunAllAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<StagingIngestSummary>> RunAllAsync(CancellationToken cancellationToken = default, bool alwaysNotify = false);
 
-    Task<StagingIngestSummary> RunMappingAsync(int mappingId, CancellationToken cancellationToken = default);
+    Task<StagingIngestSummary> RunMappingAsync(int mappingId, CancellationToken cancellationToken = default, bool alwaysNotify = false);
 }
 
 public sealed class StagingIngestRunner(
@@ -39,6 +39,7 @@ public sealed class StagingIngestRunner(
     INasSettingsProvider nasSettings,
     IAssetStorageService storage,
     IActivityLog activityLog,
+    ISyncNotificationService notifications,
     IOptionsMonitor<StagingIngestOptions> ingestOptions,
     IOptionsMonitor<AssetStorageOptions> storageOptions,
     TimeProvider timeProvider,
@@ -46,7 +47,9 @@ public sealed class StagingIngestRunner(
 {
     private static readonly TimeSpan LedgerRetention = TimeSpan.FromDays(180);
 
-    public async Task<IReadOnlyList<StagingIngestSummary>> RunAllAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<StagingIngestSummary>> RunAllAsync(
+        CancellationToken cancellationToken = default,
+        bool alwaysNotify = false)
     {
         List<StagingMapping> mappings;
 
@@ -71,19 +74,49 @@ public sealed class StagingIngestRunner(
             summaries.Add(await RunAsync(mapping, cancellationToken).ConfigureAwait(false));
         }
 
+        await NotifyAsync(summaries, alwaysNotify, cancellationToken).ConfigureAwait(false);
+
         return summaries;
     }
 
-    public async Task<StagingIngestSummary> RunMappingAsync(int mappingId, CancellationToken cancellationToken = default)
+    public async Task<StagingIngestSummary> RunMappingAsync(
+        int mappingId,
+        CancellationToken cancellationToken = default,
+        bool alwaysNotify = false)
     {
-        await using var scope = scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<FamilyPhotoSyncDbContext>();
-        var mapping = await db.StagingMappings.AsNoTracking().FirstOrDefaultAsync(m => m.Id == mappingId, cancellationToken)
-            .ConfigureAwait(false);
+        StagingIngestSummary summary;
 
-        return mapping is null
-            ? StagingIngestSummary.Empty(mappingId, $"#{mappingId}", "The mapping does not exist.")
-            : await RunAsync(mapping, cancellationToken).ConfigureAwait(false);
+        await using (var scope = scopeFactory.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<FamilyPhotoSyncDbContext>();
+            var mapping = await db.StagingMappings.AsNoTracking().FirstOrDefaultAsync(m => m.Id == mappingId, cancellationToken)
+                .ConfigureAwait(false);
+
+            summary = mapping is null
+                ? StagingIngestSummary.Empty(mappingId, $"#{mappingId}", "The mapping does not exist.")
+                : await RunAsync(mapping, cancellationToken).ConfigureAwait(false);
+        }
+
+        await NotifyAsync([summary], alwaysNotify, cancellationToken).ConfigureAwait(false);
+        return summary;
+    }
+
+    /// <summary>
+    /// Emails one report per pass. Automatic polling only reports when files were actually stored
+    /// (a misconfigured mapping would otherwise send a mail every 30 seconds); manual runs always report.
+    /// </summary>
+    private async Task NotifyAsync(
+        IReadOnlyList<StagingIngestSummary> summaries,
+        bool always,
+        CancellationToken cancellationToken)
+    {
+        if (summaries.Count == 0 || (!always && summaries.All(s => s.Stored == 0)))
+        {
+            return;
+        }
+
+        var report = SyncReports.ForStaging(summaries, timeProvider.GetUtcNow().UtcDateTime);
+        await notifications.NotifyAsync(report, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<StagingIngestSummary> RunAsync(StagingMapping mapping, CancellationToken cancellationToken)

@@ -12,14 +12,17 @@ public sealed class GalleryMonthModel(IArchiveBrowser browser) : PageModel
     [BindProperty(SupportsGet = true)]
     public int Month { get; set; }
 
+    /// <summary>Target subfolder filter: empty = all, <c>(root)</c> = date-folder root, else a subfolder.</summary>
     [BindProperty(SupportsGet = true)]
     public string? Folder { get; set; }
 
     public IReadOnlyList<ArchiveEntry> Entries { get; private set; } = [];
 
-    public IReadOnlyList<string> Folders { get; private set; } = [];
+    public IReadOnlyList<GalleryFolderOption> Folders { get; private set; } = [];
 
     public string MonthTitle { get; private set; } = string.Empty;
+
+    public string? FolderLabel { get; private set; }
 
     public long TotalBytes => Entries.Sum(e => e.SizeBytes);
 
@@ -32,12 +35,17 @@ public sealed class GalleryMonthModel(IArchiveBrowser browser) : PageModel
 
         MonthTitle = new DateTime(Year, Month, 1).ToString("MMMM yyyy");
 
-        var all = await browser.ListMonthAsync(Year, Month, cancellationToken);
-        Folders = all.Select(e => e.Folder).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f).ToList();
+        var all = await browser.ListMonthAsync(Year, Month, cancellationToken: cancellationToken);
+        Folders = GalleryFolderOption.From(all.Select(e => e.Subfolder));
 
-        Entries = string.IsNullOrEmpty(Folder)
+        var filter = ArchiveBrowser.NormalizeFolderFilter(Folder);
+        Entries = filter is null
             ? all
-            : all.Where(e => string.Equals(e.Folder, Folder, StringComparison.OrdinalIgnoreCase)).ToList();
+            : all.Where(e => string.Equals(e.Subfolder, filter, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        FolderLabel = string.IsNullOrWhiteSpace(Folder)
+            ? null
+            : Folders.FirstOrDefault(f => string.Equals(f.Token, Folder, StringComparison.OrdinalIgnoreCase))?.Label ?? Folder;
 
         return Page();
     }

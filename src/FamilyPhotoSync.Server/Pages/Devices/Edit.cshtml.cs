@@ -24,6 +24,13 @@ public sealed class DeviceForm
     [Display(Name = "Target folder")]
     public string? TargetSubfolder { get; set; }
 
+    [Display(Name = "Store directly in the month folder (no device subfolder)")]
+    public bool StoreInMonthRoot { get; set; }
+
+    [StringLength(1024)]
+    [Display(Name = "NAS target path (full)")]
+    public string? TargetNasRoot { get; set; }
+
     [Range(0, 3650, ErrorMessage = "Use a value between 0 and 3650 days.")]
     [Display(Name = "Retention override (days)")]
     public int? RetentionDaysOverride { get; set; }
@@ -68,6 +75,8 @@ public sealed class DeviceEditModel(
         Name = device.Name,
         PlatformLabel = device.PlatformLabel,
         TargetSubfolder = device.TargetSubfolder,
+        StoreInMonthRoot = string.IsNullOrEmpty(device.TargetSubfolder),
+        TargetNasRoot = device.TargetNasRoot,
         RetentionDaysOverride = device.RetentionDaysOverride,
         IsEnabled = device.IsEnabled,
         ScheduleEnabled = device.ScheduleEnabled,
@@ -111,14 +120,15 @@ public sealed class DeviceEditModel(
         var upsert = new DeviceUpsert(
             Form.Name,
             Form.PlatformLabel,
-            Form.TargetSubfolder,
+            Form.StoreInMonthRoot ? "/" : Form.TargetSubfolder,
             Form.RetentionDaysOverride,
             Form.IsEnabled,
             Form.ScheduleEnabled,
             Form.ScheduleFrequency,
             Form.ScheduleHour,
             Form.ScheduleMinute,
-            Form.ScheduleDayOfWeek);
+            Form.ScheduleDayOfWeek,
+            Form.TargetNasRoot);
 
         try
         {

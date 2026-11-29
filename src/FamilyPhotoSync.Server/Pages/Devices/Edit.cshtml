@@ -8,8 +8,8 @@
     <div>
         <h1>@(Model.IsNew ? "Enrol a device" : Model.Form.Name)</h1>
         <p class="subtitle">
-            The target folder decides where this phone's files land: <span class="mono">{root}\{yyyy}\{MM}\{target}</span>.
-            Leave it empty to store them directly in the month folder.
+            The target path decides where this phone's files land: <span class="mono">{root}\{yyyy}\{MM}\{target}</span>.
+            Leave the NAS path blank to use the share from Settings, and the target folder blank to use the device name.
         </p>
     </div>
     <a class="btn" asp-page="/Devices/Index">Back to devices</a>
@@ -35,10 +35,26 @@
 
         <div class="form-row">
             <div class="field">
+                <label asp-for="Form.TargetNasRoot"></label>
+                <input asp-for="Form.TargetNasRoot" placeholder="\\192.168.1.50\FamilyPhotos\Luca (blank = the NAS share from Settings)" />
+                <span class="help">
+                    Full archive root for this phone: <span class="mono">{path}\{yyyy}\{MM}\{target}</span>.
+                    Blank follows the NAS share configured in <a asp-page="/Settings/Index">Settings</a>.
+                </span>
+                <span class="validation-error" asp-validation-for="Form.TargetNasRoot"></span>
+            </div>
+        </div>
+
+        <div class="form-row">
+            <div class="field">
                 <label asp-for="Form.TargetSubfolder"></label>
-                <input asp-for="Form.TargetSubfolder" placeholder="LucaPhone (or Family/Luca, or empty for the month root)" />
-                <span class="help">Relative folder under <span class="mono">{yyyy}\{MM}</span>. Empty = month root; nested paths are allowed.</span>
+                <input asp-for="Form.TargetSubfolder" placeholder="LucaPhone (or Family/Luca)" />
+                <span class="help">Folder under <span class="mono">{yyyy}\{MM}</span>; nested paths are allowed.</span>
                 <span class="validation-error" asp-validation-for="Form.TargetSubfolder"></span>
+                <div class="checkbox" style="margin-top: .5rem;">
+                    <input asp-for="Form.StoreInMonthRoot" />
+                    <label asp-for="Form.StoreInMonthRoot"></label>
+                </div>
             </div>
             <div class="field">
                 <label asp-for="Form.RetentionDaysOverride"></label>

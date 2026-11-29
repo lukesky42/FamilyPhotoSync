@@ -18,6 +18,12 @@ public static class SyncApi
     public const string DeviceTokenHeader = "X-Device-Token";
     private static readonly TimeSpan NasStatusFreshness = TimeSpan.FromMinutes(2);
 
+    /// <summary>Body of <c>POST /api/sync/report</c> — the counters of one finished backup pass.</summary>
+    public sealed record SyncReportRequest(int Scanned, int Uploaded, int Duplicated, int Failed, string? Message = null);
+
+    /// <summary>Body of <c>POST /api/sync/settings</c>; blank/null resets to the server's NAS share.</summary>
+    public sealed record SyncSettingsRequest(string? TargetNasRoot = null);
+
     public static IEndpointRouteBuilder MapSyncApi(this IEndpointRouteBuilder app)
     {
         // Phones authenticate with their own device token, not with the admin cookie.
@@ -27,6 +33,8 @@ public static class SyncApi
         group.MapGet("/verify", VerifyAsync);
         group.MapGet("/policy", PolicyAsync);
         group.MapPost("/heartbeat", HeartbeatAsync);
+        group.MapPost("/report", ReportAsync);
+        group.MapPost("/settings", UpdateSettingsAsync);
 
         return app;
     }
@@ -88,7 +96,8 @@ public static class SyncApi
                 Content = context.Request.Body,
                 SourceLabel = device.Name,
                 TargetSubfolder = device.TargetSubfolder,
-                TargetNasRoot = nas.ShareRoot,
+                // A device may point at its own archive root; blank follows the global NAS share.
+                TargetNasRoot = string.IsNullOrWhiteSpace(device.TargetNasRoot) ? nas.ShareRoot : device.TargetNasRoot,
                 FileName = fileName,
                 ExpectedSha256 = expectedSha,
                 CapturedDateFallback = captureDate,
@@ -143,6 +152,7 @@ public static class SyncApi
     private static async Task<IResult> PolicyAsync(
         HttpContext context,
         IAndroidDeviceService devices,
+        INasSettingsProvider nasSettings,
         IOptionsMonitor<AndroidClientPolicyOptions> policy,
         IOptionsMonitor<StagingIngestOptions> ingestOptions,
         TimeProvider timeProvider,
@@ -155,6 +165,7 @@ public static class SyncApi
         }
 
         var policyValue = policy.CurrentValue;
+        var nas = await nasSettings.GetConnectionSettingsAsync(cancellationToken);
 
         return Results.Ok(new
         {
@@ -162,6 +173,9 @@ public static class SyncApi
             retentionDays = device.RetentionDaysOverride ?? policyValue.RetentionDays,
             maxUploadBytes = policyValue.MaxUploadBytes,
             requireSha256 = policyValue.RequireSha256Header,
+            targetNasRoot = device.TargetNasRoot,
+            targetNasRootEffective = string.IsNullOrWhiteSpace(device.TargetNasRoot) ? nas.ShareRoot : device.TargetNasRoot,
+            targetSubfolder = device.TargetSubfolder ?? device.Name,
             allowedExtensions = ingestOptions.CurrentValue.AllowedExtensions,
             schedule = new
             {
@@ -197,6 +211,101 @@ public static class SyncApi
             retentionDays = device.RetentionDaysOverride ?? policy.CurrentValue.RetentionDays,
             serverTimeUtc = timeProvider.GetUtcNow()
         });
+    }
+
+    /// <summary>
+    /// Called by the phone after every backup pass (manual or scheduled). Sends the "sync report"
+    /// email; the phone never fails a backup because mail delivery failed.
+    /// </summary>
+    private static async Task<IResult> ReportAsync(
+        HttpContext context,
+        SyncReportRequest request,
+        IAndroidDeviceService devices,
+        ISyncNotificationService notifications,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
+        var device = await devices.AuthenticateAsync(context.Request.Headers[DeviceTokenHeader], cancellationToken);
+        if (device is null)
+        {
+            return Results.Problem("Unknown or disabled device token.", statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        var report = new SyncReport(
+            SyncReports.Backup,
+            device.Name,
+            Math.Max(0, request.Scanned),
+            Math.Max(0, request.Uploaded),
+            Math.Max(0, request.Duplicated),
+            Math.Max(0, request.Failed),
+            Truncate(request.Message, 500),
+            timeProvider.GetUtcNow().UtcDateTime);
+
+        var mailed = await notifications.NotifyAsync(report, cancellationToken);
+        await devices.TouchAsync(device.Id, afterUpload: false, cancellationToken);
+
+        return Results.Ok(new { status = mailed ? "sent" : "skipped" });
+    }
+
+    /// <summary>
+    /// Lets the phone change its own full NAS target path (Settings → *NAS target path*). A blank
+    /// value resets to the server's configured share.
+    /// </summary>
+    private static async Task<IResult> UpdateSettingsAsync(
+        HttpContext context,
+        SyncSettingsRequest request,
+        IAndroidDeviceService devices,
+        INasSettingsProvider nasSettings,
+        IActivityLog activityLog,
+        CancellationToken cancellationToken)
+    {
+        var device = await devices.AuthenticateAsync(context.Request.Headers[DeviceTokenHeader], cancellationToken);
+        if (device is null)
+        {
+            return Results.Problem("Unknown or disabled device token.", statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        AndroidDevice? updated;
+        try
+        {
+            updated = await devices.UpdateTargetNasRootAsync(device.Id, request.TargetNasRoot, cancellationToken);
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (updated is null)
+        {
+            return Results.NotFound();
+        }
+
+        var nas = await nasSettings.GetConnectionSettingsAsync(cancellationToken);
+        var effectiveRoot = string.IsNullOrWhiteSpace(updated.TargetNasRoot) ? nas.ShareRoot : updated.TargetNasRoot;
+
+        await activityLog.InfoAsync(
+            ActivityCategories.Android,
+            $"Device '{updated.Name}' target NAS path set to '{effectiveRoot}'.",
+            cancellationToken: cancellationToken);
+
+        return Results.Ok(new
+        {
+            status = "updated",
+            targetNasRoot = updated.TargetNasRoot,
+            targetNasRootEffective = effectiveRoot,
+            targetSubfolder = updated.TargetSubfolder ?? updated.Name
+        });
+    }
+
+    private static string? Truncate(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
     }
 
     private static object ToPayload(string status, IngestResult result) => new

@@ -42,7 +42,8 @@ Indexes: unique `(SourceLabel, Sha256Hash)`, unique `FullPath`, `CapturedAtLocal
 | `ProtectedToken` | TEXT | Data Protection ciphertext of the 64-hex token |
 | `IsEnabled` | INTEGER | Disabled devices get `401` |
 | `RetentionDaysOverride` | INTEGER? | Wins over `AndroidClientPolicy:RetentionDays` |
-| `TargetSubfolder` | TEXT(200) | Folder under `{yyyy}/{MM}`; `NULL`/empty = month root. Validated by `ArchivePathBuilder.NormalizeSubfolder` |
+| `TargetSubfolder` | TEXT(200) | Folder under `{yyyy}/{MM}`; `NULL` = the device name, `''` = month root. Validated by `ArchivePathBuilder.NormalizeSubfolder` |
+| `TargetNasRoot` | TEXT(1024)? | Optional full archive root for this device (UNC); `NULL` = the global `NasSmbPolicy` share |
 | `ScheduleEnabled` | INTEGER | Server side of the automatic-backup switch (default `0` = manual only) |
 | `ScheduleFrequency` | TEXT(16) | `Daily` / `Weekly` (stored as text, default `Daily`) |
 | `ScheduleHour` | INTEGER | Local hour on the phone, `0`–`23` (default `2`) |
@@ -53,7 +54,9 @@ Indexes: unique `(SourceLabel, Sha256Hash)`, unique `FullPath`, `CapturedAtLocal
 Index: unique `Name`.
 
 `TargetSubfolder` is independent from `Name`: renaming a device does not move files, and two devices may
-point at the same folder.
+point at the same folder. `TargetNasRoot` is optional: when set it replaces the global share root for
+that device only (`{TargetNasRoot}\{yyyy}\{MM}\{TargetSubfolder}`); blank keeps following the share
+configured in Settings.
 
 ### `StagingMappings`
 

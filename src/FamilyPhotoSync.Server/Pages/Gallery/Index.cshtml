@@ -9,19 +9,43 @@
     <div>
         <h1>Family gallery</h1>
         <p class="subtitle">
-            @if (Model.Months.Count == 0)
+            @if (!Model.HasMedia)
             {
                 <span>No media in the archive yet.</span>
             }
+            else if (Model.Months.Count == 0)
+            {
+                <span>No media in “@Model.FolderLabel”.</span>
+            }
             else
             {
-                <span>@Model.TotalFiles file(s) · @DisplayFormat.Bytes(Model.TotalBytes) · newest first</span>
+                <span>
+                    @Model.TotalFiles file(s) · @DisplayFormat.Bytes(Model.TotalBytes)
+                    @if (Model.FolderLabel is not null)
+                    {
+                        <text>· @Model.FolderLabel</text>
+                    }
+                    · newest first
+                </span>
             }
         </p>
     </div>
 </div>
 
-@if (Model.Months.Count == 0)
+@if (Model.Folders.Count > 1)
+{
+    <div class="actions" style="margin-bottom: 1rem;">
+        <a class="btn btn-small @(string.IsNullOrEmpty(Model.Folder) ? "btn-primary" : "")"
+           asp-page="/Gallery/Index">All folders</a>
+        @foreach (var folder in Model.Folders)
+        {
+            <a class="btn btn-small @(string.Equals(Model.Folder, folder.Token, StringComparison.OrdinalIgnoreCase) ? "btn-primary" : "")"
+               asp-page="/Gallery/Index" asp-route-folder="@folder.Token">@folder.Label</a>
+        }
+    </div>
+}
+
+@if (!Model.HasMedia)
 {
     <section class="card">
         <p class="empty">
@@ -33,13 +57,19 @@
         </p>
     </section>
 }
+else if (Model.Months.Count == 0)
+{
+    <section class="card">
+        <p class="empty">Nothing in this folder.</p>
+    </section>
+}
 else
 {
     <div class="grid grid-3">
         @foreach (var month in Model.Months)
         {
             var date = new DateTime(month.Year, month.Month, 1);
-            <a class="gallery-month" asp-page="/Gallery/Month" asp-route-year="@month.Year" asp-route-month="@month.Month">
+            <a class="gallery-month" asp-page="/Gallery/Month" asp-route-year="@month.Year" asp-route-month="@month.Month" asp-route-folder="@Model.Folder">
                 <div class="value">@date.ToString("MMMM yyyy")</div>
                 <div class="subtitle">@month.FileCount file(s) · @DisplayFormat.Bytes(month.TotalBytes)</div>
             </a>

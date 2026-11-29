@@ -112,6 +112,10 @@ else
                             </td>
                             <td class="mono">
                                 @(device.TargetSubfolder is null or "" ? "(month root)" : device.TargetSubfolder)
+                                @if (!string.IsNullOrWhiteSpace(device.TargetNasRoot))
+                                {
+                                    <div class="hint">@device.TargetNasRoot</div>
+                                }
                             </td>
                             <td style="white-space: nowrap;">
                                 @if (!device.ScheduleEnabled)

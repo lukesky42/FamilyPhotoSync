@@ -94,6 +94,13 @@ public sealed class AndroidDevice
     /// </summary>
     public string? TargetSubfolder { get; set; }
 
+    /// <summary>
+    /// Optional full archive root for this device, e.g. <c>\\NAS\Photos\Luca</c>. <c>null</c> or empty
+    /// uses the global <c>NasSmbPolicy</c> share root. Files land in
+    /// <c>{TargetNasRoot}\{yyyy}\{MM}\{TargetSubfolder}</c>.
+    /// </summary>
+    public string? TargetNasRoot { get; set; }
+
     /// <summary>Optional per-device override of <c>AndroidClientPolicy:RetentionDays</c>.</summary>
     public int? RetentionDaysOverride { get; set; }
 

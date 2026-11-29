@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.familyphotosync.app.data.EnrolmentPolicy
+import net.familyphotosync.app.data.LocalPolicy
 import net.familyphotosync.app.data.OnboardingPayload
 import net.familyphotosync.app.data.ServerConfig
 import net.familyphotosync.app.data.SyncLogCodec
@@ -19,6 +20,8 @@ import net.familyphotosync.app.data.SyncPreferences
 import net.familyphotosync.app.media.MediaDeleter
 import net.familyphotosync.app.media.MediaItem
 import net.familyphotosync.app.media.MediaStoreScanner
+import net.familyphotosync.app.net.ApiException
+import net.familyphotosync.app.net.SyncApiClient
 import net.familyphotosync.app.sync.SyncEngine
 import net.familyphotosync.app.sync.SyncOutcome
 import net.familyphotosync.app.sync.SyncProgress
@@ -55,6 +58,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var verifiedCount by mutableStateOf(prefs.verifiedKeys().size)
         private set
 
+    /** Retention rules stored on this phone (Settings → *On this phone*). */
+    var localPolicy by mutableStateOf(prefs.localPolicy)
+        private set
+
     var syncState by mutableStateOf<SyncUiState>(SyncUiState.Idle)
         private set
 
@@ -78,6 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lastRunAtMs = prefs.lastRunAtMs
         lastError = prefs.lastError
         verifiedCount = prefs.verifiedKeys().size
+        localPolicy = prefs.localPolicy
         logEntries = logStore.entries()
 
         viewModelScope.launch {
@@ -85,11 +93,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!net.familyphotosync.app.media.MediaPermissions.hasAccess(getApplication())) {
                     emptyList()
                 } else {
+                    val policy = prefs.localPolicy
+                    val nowMs = System.currentTimeMillis()
                     val known = prefs.verifiedKeys()
-                    scanner.queryCandidates().filter { it.ledgerKey in known }
+                    // Manual cleanup only guarantees the phone keep window; server retention is
+                    // about the automatic reminder.
+                    scanner.queryCandidates().filter {
+                        it.ledgerKey in known &&
+                            policy.canDeleteFromDevice(it.displayName, it.dateTakenMs, nowMs, policy.keepDays)
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Persists the phone-only retention rules. Parsing and validation stay here so the Settings
+     * fields can stay plain text.
+     */
+    fun saveLocalPolicy(skipPrefix: String, keepDays: String, ignoreOlderThanDays: String) {
+        val keep = keepDays.trim().toIntOrNull()
+        if (keep == null || keep < 0) {
+            notice = "Keep days must be a whole number of days (0 or more)."
+            return
+        }
+
+        val cutoffInput = ignoreOlderThanDays.trim()
+        val cutoff = if (cutoffInput.isEmpty()) LocalPolicy.DISABLED_AGE_CUTOFF else cutoffInput.toIntOrNull()
+        if (cutoff == null || (cutoff != LocalPolicy.DISABLED_AGE_CUTOFF && cutoff < 1)) {
+            notice = "The ignore window must be -1 (off) or at least 1 day."
+            return
+        }
+
+        val updated = LocalPolicy(
+            skipPrefix = skipPrefix,
+            keepDays = keep,
+            ignoreOlderThanDays = cutoff,
+        ).normalized()
+
+        prefs.localPolicy = updated
+        notice = buildString {
+            append("On-device policy saved: keep the newest $keep day(s)")
+            if (updated.skipPrefix.isNotEmpty()) append(", never delete '${updated.skipPrefix}…' files")
+            append(
+                if (updated.ignoreOlderThanDays < 0) {
+                    ", no age cutoff."
+                } else {
+                    ", ignore media older than ${updated.ignoreOlderThanDays} day(s)."
+                },
+            )
+        }
+        refresh()
     }
 
     /** Phone-side switch; the server schedule must also be enabled for automatic runs. */
@@ -114,6 +168,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refresh()
     }
 
+    /** Saves the device's full NAS target path; blank resets to the server's configured share. */
+    fun saveNasTargetRoot(raw: String) {
+        val current = prefs.config
+        if (current == null) {
+            notice = "Scan the onboarding QR code first."
+            return
+        }
+
+        val value = raw.trim().ifBlank { null }
+
+        viewModelScope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    SyncApiClient().updateTargetNasRoot(current, value)
+                }
+
+                prefs.config = current.copy(
+                    targetNasRoot = response.targetNasRoot,
+                    targetNasRootEffective = response.targetNasRootEffective,
+                    targetSubfolder = response.targetSubfolder ?: current.targetSubfolder,
+                )
+
+                notice = if (response.targetNasRoot.isNullOrBlank()) {
+                    "NAS target path reset: this phone uses the server share " +
+                        "(${response.targetNasRootEffective})."
+                } else {
+                    "NAS target path saved: ${response.targetNasRootEffective}."
+                }
+
+                refresh()
+            } catch (ex: ApiException) {
+                notice = ex.message ?: "The server rejected the NAS target path."
+            } catch (ex: Exception) {
+                notice = "Could not save the NAS target path: ${ex.message ?: ex.javaClass.simpleName}"
+            }
+        }
+    }
+
     fun enrolFromQr(raw: String) {
         val payload = runCatching { json.decodeFromString<OnboardingPayload>(raw) }.getOrNull()
         if (payload == null) {
@@ -132,6 +224,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 serverUrl = payload.url,
                 token = payload.token,
                 retentionDays = payload.retentionDays ?: 14,
+                targetNasRoot = payload.targetNasRoot,
+                targetNasRootEffective = payload.targetNasRoot,
+                targetSubfolder = payload.targetSubfolder,
             ),
             "Enrolled as ${payload.name}.",
         )
@@ -222,11 +317,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         notice = "A background backup pass was queued."
     }
 
-    /** Manual action: returns the system delete request for every verified copy on this phone. */
+    /** Manual action: returns the system delete request for the verified copies that are eligible. */
     fun deleteVerifiedCopies(): android.app.PendingIntent? {
         val items = deletable
         if (items.isEmpty()) {
-            notice = "No verified copy is left on this phone."
+            notice = noEligibleCleanupMessage()
             return null
         }
 
@@ -239,9 +334,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 null
             }
             MediaDeleter.Result.NothingToDo -> {
-                notice = "No verified copy is left on this phone."
+                notice = noEligibleCleanupMessage()
                 null
             }
+        }
+    }
+
+    private fun noEligibleCleanupMessage(): String {
+        if (verifiedCount == 0) return "No verified copy is left on this phone."
+
+        val policy = localPolicy
+        return buildString {
+            append("Nothing is eligible yet: the newest ${policy.keepDays} day(s) stay on this phone")
+            if (policy.skipPrefix.isNotEmpty()) append(" and '${policy.skipPrefix}…' files are never deleted")
+            append('.')
         }
     }
 

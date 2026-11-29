@@ -180,19 +180,24 @@ back after a restart.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `Enabled` | bool | `false` | Send the daily report |
+| `Enabled` | bool | `false` | Send the scheduled daily report |
+| `NotifyOnSync` | bool | `true` | Send a **sync report** after every phone backup pass and after a staging pass that ingested files (manual staging runs always report). Needs SMTP + recipients; independent of `Enabled` |
 | `SendHourLocal` | int | `20` | Local hour (0–23) of the daily send |
 | `SubjectPrefix` | string | `[FamilyPhotoSync]` | Prefix of the subject line |
 | `IncludeRecentAssets` | bool | `true` | Adds the 10 most recent files to the e-mail |
 
-Subject: `{SubjectPrefix} Daily backup report {yyyy-MM-dd}`. The window is the last 24 hours; the
-body also lists per-source totals, mapping errors, the last 10 errors and the NAS status.
+Daily digest subject: `{SubjectPrefix} Daily backup report {yyyy-MM-dd}`. The window is the last 24 hours;
+the body also lists per-source totals, mapping errors, the last 10 errors and the NAS status.
+
+Sync report subject: `{SubjectPrefix} {device or mapping} sync report — 3 new`. One mail per phone pass
+and per staging pass that stored files; the body lists scanned, new, already-archived and failed counts
+(failures are highlighted). A delivery failure is logged and never fails the sync.
 
 ## `AndroidClientPolicy`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `RetentionDays` | int | `14` | Default number of days a phone keeps a verified file. `0` disables local deletion |
+| `RetentionDays` | int | `14` | Default number of days a phone keeps a verified file. `0` disables the automatic cleanup reminder. The phone-side keep window (app Settings, default 60 days) is a floor on top |
 | `PreferredSyncHour` | int | `2` | Hour pre-filled when a **new** device is enrolled; the real schedule is per device (Devices → Edit) |
 | `MaxUploadBytes` | long | `8589934592` (8 GB) | Kestrel request-body limit **and** the value reported to clients |
 | `RequireSha256Header` | bool | `true` | Reject uploads without `X-Sha256` |

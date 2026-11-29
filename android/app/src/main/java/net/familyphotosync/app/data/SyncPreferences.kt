@@ -72,6 +72,15 @@ class SyncPreferences(context: Context) {
         return runCatching { json.decodeFromString<Map<String, Long>>(raw) }.getOrDefault(emptyMap())
     }
 
+    /** Retention rules edited in the app; missing or unreadable values fall back to the defaults. */
+    var localPolicy: LocalPolicy
+        get() = prefs.getString(KEY_LOCAL_POLICY, null)?.let { raw ->
+            runCatching { json.decodeFromString<LocalPolicy>(raw) }.getOrNull()
+        }?.normalized() ?: LocalPolicy()
+        set(value) = prefs.edit {
+            putString(KEY_LOCAL_POLICY, json.encodeToString(value.normalized()))
+        }
+
     var lastRunSummary: String?
         get() = prefs.getString(KEY_LAST_SUMMARY, null)
         set(value) = prefs.edit { putString(KEY_LAST_SUMMARY, value) }
@@ -91,6 +100,7 @@ class SyncPreferences(context: Context) {
         const val KEY_CONFIG = "config"
         const val KEY_VERIFIED = "verified_keys"
         const val KEY_VERIFIED_AT = "verified_at"
+        const val KEY_LOCAL_POLICY = "local_policy"
         const val KEY_LAST_SUMMARY = "last_summary"
         const val KEY_LAST_RUN_AT = "last_run_at"
         const val KEY_LAST_ERROR = "last_error"

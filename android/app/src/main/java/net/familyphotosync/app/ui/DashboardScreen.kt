@@ -90,7 +90,8 @@ private fun StatusCard(viewModel: MainViewModel) {
             } else {
                 Text(config.serverUrl, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Device: ${config.deviceName} · retention ${config.retentionDays} day(s)",
+                    "Device: ${config.deviceName} · retention ${config.retentionDays} day(s) · " +
+                        "keeps newest ${viewModel.localPolicy.keepDays} day(s)",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -196,16 +197,23 @@ private fun BackupProgress(viewModel: MainViewModel) {
 
 @Composable
 private fun CleanupCard(viewModel: MainViewModel, onStartDelete: (android.content.IntentSender) -> Unit) {
+    val policy = viewModel.localPolicy
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Local cleanup", style = MaterialTheme.typography.titleSmall)
             Text(
-                "${viewModel.deletable.size} verified item(s) still stored on this phone.",
+                "${viewModel.deletable.size} verified item(s) are old enough to remove.",
                 style = MaterialTheme.typography.bodySmall,
             )
             Text(
-                "Deleting frees space once the NAS copy is confirmed. Android asks for confirmation " +
-                    "once for the whole batch.",
+                buildString {
+                    append("Deleting frees space once the NAS copy is confirmed. Photos and videos from the last ")
+                    append("${policy.keepDays} day(s) stay on the phone")
+                    if (policy.skipPrefix.isNotEmpty()) {
+                        append(" and files starting with '${policy.skipPrefix}' are never deleted")
+                    }
+                    append(". Android asks for confirmation once for the whole batch.")
+                },
                 style = MaterialTheme.typography.bodySmall,
             )
             OutlinedButton(

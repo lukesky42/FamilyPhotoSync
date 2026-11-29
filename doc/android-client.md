@@ -33,7 +33,7 @@ flowchart LR
 | --- | --- |
 | **Dashboard** | Server + device name, confirmed-item count, automatic-backup state, permission banner, **Back up now**, **Queue**, live progress (phase, current file, n/total, uploaded/failed), **Delete verified copies** card (always visible), last-run summary/error with a link to the log when failures exist |
 | **Onboarding** | QR scanner (camera permission on demand), manual entry (URL, device name, token, retention) |
-| **Settings** | Effective policy (device, server, retention, confirmed count), **Automatic backup** switch with the server schedule and the next-run countdown, **Queue background pass**, **Un-enrol**, About |
+| **Settings** | Effective policy (device, server, retention, confirmed count), **NAS target path** editor with **Save NAS path** / **Use default**, **Automatic backup** switch with the server schedule and the next-run countdown, **On this phone** retention rules (keep prefix, keep window, ignore-older cutoff), **Queue background pass**, **Un-enrol**, About |
 | **Log** | Upload failures and passes that stopped early: file name, reason, HTTP status, size, when, how many attempts; **Copy** and **Clear** |
 
 ## Permissions
@@ -58,9 +58,11 @@ If media access is missing the worker stops immediately with the message
 
 1. Read `ServerConfig`; not enrolled → stop with `This phone is not enrolled yet…`.
 2. `POST /api/sync/heartbeat` (best effort, updates last-seen on the server).
-3. `GET /api/sync/policy` → retention days and the per-device `schedule`; when either changed they are
-   persisted and the periodic work is re-enqueued.
-4. Query `MediaStore` (images + videos, `IS_PENDING = 0`), oldest capture first.
+3. `GET /api/sync/policy` → retention days, the per-device `schedule` and the device's
+   `targetNasRoot`/`targetSubfolder`; when any changed they are persisted and the periodic work is
+   re-enqueued if the schedule changed.
+4. Query `MediaStore` (images + videos, `IS_PENDING = 0`), oldest capture first, then drop items
+   older than the phone's *ignore media older than* cutoff (off by default).
 5. Skip ledger entries already known as verified.
 6. For each remaining item:
    - SHA-256 of the original stream;
@@ -73,7 +75,10 @@ If media access is missing the worker stops immediately with the message
      chunked body with no length at all — see [Upload log](#upload-log);
    - `stored`/`duplicate` → mark verified; `401` → abort the pass and ask for a new QR.
 7. Persist summary (`lastRunSummary`, `lastRunAtMs`, `lastError`).
-8. Return the verified items older than the retention horizon as *deletable*.
+8. Return the verified items outside the keep window as *deletable*: older than both the server
+   retention and the phone-side keep days, and never those matching the keep prefix.
+9. `POST /api/sync/report` with the counters (also when nothing was uploaded and when the pass failed)
+   so the server can email the **sync report**. A failure here is ignored — mail never blocks a backup.
 
 Progress is reported at most every 8 MB or 2 s during an upload to keep the notification cheap.
 
@@ -87,6 +92,7 @@ Progress is reported at most every 8 MB or 2 s during an upload to keep the noti
 | `sync_log` | JSON array of upload-log entries (see [Upload log](#upload-log)), newest first, capped at 200 |
 | `verified_keys` | JSON set of `"<mediaId>:<dateTakenMs>"` confirmed by the server |
 | `verified_at` | JSON map key→epoch millis |
+| `local_policy` | JSON `LocalPolicy` (`skipPrefix`, `keepDays`, `ignoreOlderThanDays`) — phone-only retention rules |
 | `last_summary`, `last_run_at`, `last_error` | Dashboard state |
 
 `"<mediaId>:<dateTakenMs>"` survives MediaStore re-indexing. The ledger is **not** a second catalog:
@@ -210,19 +216,32 @@ you must then scan a QR anyway.
 
 ## Freeing space
 
-Two paths:
+Deletion is limited by the phone-only policy in **Settings → On this phone**. The rules are stored in
+`SharedPreferences`; the server cannot change them.
 
-- **Automatic reminder.** The worker collects verified items whose capture date is older than
-  `retentionDays` (`0` disables this) and posts a notification with the count.
-- **Manual.** Dashboard → **Delete verified copies** is always available and deletes *every* verified
-  copy on the phone, ignoring the retention window. The card shows how many are left.
+| Field | Default | Effect |
+| --- | --- | --- |
+| **Keep the newest photos for (days)** | `60` | A verified copy younger than this is never offered for deletion — the phone floor on top of the server retention. `0` removes the floor |
+| **Keep prefix** | `keep` | Files whose display name starts with this prefix (case-insensitive) are never deleted. Empty disables it |
+| **Ignore media older than (days)** | `-1` (off) | Media older than this is not scanned, hashed or uploaded at all. `-1`/blank disables the cutoff |
+
+Two deletion paths, both safe:
+
+- **Automatic reminder.** The worker collects verified items older than
+  `max(server retentionDays, keepDays)` (`retentionDays = 0` still disables the reminder) and posts a
+  notification *"N verified item(s) are outside the keep window and can be removed"*.
+- **Manual.** Dashboard → **Delete verified copies** deletes every verified copy older than
+  `keepDays` — the phone floor only; the server retention is just the reminder trigger. The card shows
+  how many are eligible. Photos and videos from the last `keepDays` days are always kept, so nothing
+  is mass-deleted by accident; set `keepDays = 0` to restore the old "delete everything verified"
+  behaviour.
 
 Both go through `MediaDeleter`:
 
 - Android 11+ → one `MediaStore.createDeleteRequest` dialog for the whole batch, launched through
   `ActivityResultContracts.StartIntentSenderForResult`; on `RESULT_OK` the ledger keys are dropped.
 - Android 8–10 → direct `ContentResolver.delete`, failures are ignored.
-- Files that were never confirmed are never offered.
+- Files that were never confirmed are never offered, and neither are files matching the keep prefix.
 
 > Silent deletion of other apps' media is not permitted by Android; the single confirmation dialog is
 > the platform limit. Granting "All files access" would not remove it.
@@ -252,12 +271,28 @@ Gradle/AGP/Kotlin: Gradle 8.14 (wrapper), AGP 8.9.2, Kotlin 2.1.10, Compose BOM 
 The QR encodes JSON produced by `AndroidDeviceService.BuildQrPayload`:
 
 ```json
-{ "v": 1, "name": "LucaPhone", "url": "http://192.168.1.50:5080", "token": "…64 hex…", "retentionDays": 10 }
+{ "v": 1, "name": "LucaPhone", "url": "http://192.168.1.50:5080", "token": "…64 hex…", "retentionDays": 10, "targetNasRoot": "\\\\192.168.1.50\\FamilyPhotos\\Luca", "targetSubfolder": "LucaPhone" }
 ```
 
 Unknown fields are ignored, `retentionDays` is optional (falls back to 14), a missing `token` or
 `url` is rejected with *"This QR code is not a FamilyPhotoSync onboarding code."*. The `url` must be
 reachable **from the phone** — a `localhost` URL in `Server:PublicBaseUrl` would break onboarding.
+`targetNasRoot`/`targetSubfolder` are informational (the app pre-fills **Settings → NAS target path**);
+they are not required.
+
+## NAS target path from the phone
+
+**Settings → NAS target path** edits the device's full archive root without touching the server PC:
+
+| Field value | Effect |
+| --- | --- |
+| `\\NAS\Photos\Luca` | Files land in `\\NAS\Photos\Luca\{yyyy}\{MM}\{target folder}\` |
+| Blank | Follows the NAS share configured in the server's **Settings** |
+
+**Save NAS path** calls `POST /api/sync/settings`; **Use default** sends a blank value. Validation runs on
+the server (UNC path, no mapped drive letters, no traversal) and a rejection shows the server message in
+the snackbar. The value round-trips through `GET /api/sync/policy`, so a change made on the server's
+**Devices → Edit** page appears on the phone after its next policy fetch.
 
 ## Diagnostics on the phone
 
@@ -278,5 +313,6 @@ reachable **from the phone** — a `localhost` URL in `Server:PublicBaseUrl` wou
 | No background *continuous* upload | Scheduled batch by design (battery); use **Queue** or **Back up now** for extra passes |
 | Automatic backups never start | Needs *both* switches (phone **Automatic backup** + server **Devices → Edit → Automatic backup**), Wi-Fi and non-low battery |
 | Deletion needs a tap | Android platform restriction (see above) |
+| Nothing is offered for deletion although the server retention passed | The phone keep window (default 60 days) or the keep prefix still protects the files — Settings → **On this phone** |
 | Token is recoverable from the QR | Needed for re-onboarding; rotate it if a phone is lost ([security.md](./security.md)) |
 | Traffic to the LAN server is plain HTTP | `res/xml/network_security_config.xml` permits cleartext (Android 9+ blocks it by default); an `https://` server address works unchanged because system CAs stay trusted. Builds before this fix fail with *CLEARTEXT communication … not permitted by network security policy* |

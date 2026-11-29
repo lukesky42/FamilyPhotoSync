@@ -9,6 +9,8 @@ the public gallery (`/gallery/*`) are anonymous.
 | `/api/sync/verify?sha256=…` | GET | Is this asset already archived for this device? |
 | `/api/sync/policy` | GET | Retention, schedule, limits, allowed extensions |
 | `/api/sync/heartbeat` | POST | Touch last-seen, returns the same policy values |
+| `/api/sync/report` | POST | Counters of a finished backup pass; the server emails the sync report |
+| `/api/sync/settings` | POST | Change this device's full NAS target path |
 | `/gallery/thumb?path=…` | GET | JPEG thumbnail (480 px) of an archived file |
 | `/gallery/download?path=…` | GET | Original file, `inline=true` to display instead of download |
 | `/healthz` | GET | NAS writability probe for monitoring |
@@ -150,6 +152,9 @@ copy. `exists: false` means "upload it".
   "retentionDays": 14,
   "maxUploadBytes": 8589934592,
   "requireSha256": true,
+  "targetNasRoot": "\\\\192.168.1.50\\FamilyPhotos\\Luca",
+  "targetNasRootEffective": "\\\\192.168.1.50\\FamilyPhotos\\Luca",
+  "targetSubfolder": "LucaPhone",
   "allowedExtensions": [".jpg", ".jpeg", ".png", ".heic", ".heif", ".dng", ".raw",
                        ".mp4", ".mov", ".3gp", ".mkv", ".avi", ".webp"],
   "schedule": {
@@ -165,7 +170,10 @@ copy. `exists: false` means "upload it".
 
 | Field | Notes |
 | --- | --- |
-| `retentionDays` | already includes the per-device override; `0` disables local deletion |
+| `retentionDays` | already includes the per-device override; `0` disables the automatic cleanup reminder |
+| `targetNasRoot` | full root configured for this device; `null` = the global `NasSmbPolicy` share |
+| `targetNasRootEffective` | resolved root used for uploads (the share when `targetNasRoot` is `null`) |
+| `targetSubfolder` | folder under `{yyyy}/{MM}`: the device name when none was configured |
 | `schedule.enabled` | per-device switch from **Devices → Edit**; `false` = manual only |
 | `schedule.frequency` | `Daily` (every 24 h) or `Weekly` (every 7 days); mirrors `ScheduleFrequency` |
 | `schedule.hour` / `minute` | local time on the phone (the phone computes the next run itself) |
@@ -174,7 +182,8 @@ copy. `exists: false` means "upload it".
 The phone stores the schedule, re-enqueues its `PeriodicWorkRequest` when the values change, and runs
 only when **both** its own "Automatic backup" switch and `schedule.enabled` are on. Manual
 "Back up now" and "Delete verified copies" ignore both. `retentionDays` still drives the background
-cleanup reminder.
+cleanup reminder; the phone's own keep window (app Settings, default 60 days) is an additional floor,
+and the keep prefix protects matching files from deletion.
 
 ## POST /api/sync/heartbeat
 
@@ -190,6 +199,64 @@ Empty body. Updates `LastSeenUtc` and returns:
 ```
 
 `retentionDays` is an `int` here (the phone never needs a `null` override marker).
+
+## POST /api/sync/report
+
+Called by the phone at the end of **every** backup pass (scheduled or manual) so the server can email
+a sync report. Body:
+
+```json
+{
+  "scanned": 120,
+  "uploaded": 3,
+  "duplicated": 117,
+  "failed": 0,
+  "message": "Everything is already backed up."
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `scanned` | Items considered for upload (after the phone-side age cutoff) |
+| `uploaded` | Files stored by the server in this pass |
+| `duplicated` | Files already archived (`verify` hit or `duplicate` response) |
+| `failed` | Files that could not be backed up; `message` carries the reason |
+| `message` | Optional summary/error shown in the mail (truncated to 500 characters) |
+
+Response: `200` with `{"status":"sent"}` when the report mail went out, `{"status":"skipped"}` when
+SMTP/recipients are not configured or `Digest:NotifyOnSync` is off. A mail failure is logged and never
+rejects the report, so the phone's backup is not affected. The device last-seen timestamp is updated.
+
+---
+
+## POST /api/sync/settings
+
+Lets a phone change its own **full NAS target path** (App → Settings → NAS target path). Body:
+
+```json
+{ "targetNasRoot": "\\\\192.168.1.50\\FamilyPhotos\\Luca" }
+```
+
+| Value | Effect |
+| --- | --- |
+| UNC path | This device writes to `{targetNasRoot}\{yyyy}\{MM}\{targetSubfolder}` |
+| `""` or `null` | Reset: follow the global NAS share configured in Settings |
+
+Response `200`:
+
+```json
+{
+  "status": "updated",
+  "targetNasRoot": "\\\\192.168.1.50\\FamilyPhotos\\Luca",
+  "targetNasRootEffective": "\\\\192.168.1.50\\FamilyPhotos\\Luca",
+  "targetSubfolder": "LucaPhone"
+}
+```
+
+`400` with a ProblemDetails message when the path is not an absolute UNC target (mapped drive letters
+and relative paths are refused; local absolute paths are accepted only when
+`AssetStorage:AllowNonUncTargets=true`). A successful change is written to the Activity log and is
+returned by the next `GET /api/sync/policy`.
 
 ---
 

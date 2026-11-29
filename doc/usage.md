@@ -132,8 +132,9 @@ Each device also has its own **Devices → Edit** page, which is where you decid
 | Field | Default | Effect |
 | --- | --- | --- |
 | Device name | — | Identity shown in the Activity log; also the default target folder |
-| Target folder | device name | Folder under `{yyyy}\{MM}`. `LucaPhone` → `…\2026\11\LucaPhone\`; `Family/Luca` nests; **empty or `/` puts the files straight into the month folder** (`…\2026\11\photo.jpg`). Several devices may share one folder |
-| Retention override (days) | server default | How long the phone keeps verified copies in its cleanup reminder; `0` disables |
+| NAS target path (full) | server share | Optional full root for this phone, e.g. `\\192.168.1.50\FamilyPhotos\Luca` (must be reachable with the configured NAS account). Blank follows **Settings → NAS SMB credentials** |
+| Target folder | device name | Folder under `{root}\{yyyy}\{MM}`. `LucaPhone` → `…\2026\11\LucaPhone\`; `Family/Luca` nests; tick **Store directly in the month folder** for `…\2026\11\photo.jpg`. Several devices may share one folder |
+| Retention override (days) | server default | Server side of the cleanup reminder; `0` disables it. The phone's own keep window (Settings → **On this phone**, default 60 days) is a floor on top |
 | Automatic backup | off | Server side of the switch. The phone also has its own switch (off by default) — a run needs **both** |
 | Frequency | `Daily` | `Daily` or `Weekly` |
 | Day of week | Sunday | Used only for `Weekly` (`0` = Sunday … `6` = Saturday) |
@@ -141,15 +142,25 @@ Each device also has its own **Devices → Edit** page, which is where you decid
 | Enabled | on | Disabling blocks uploads and heartbeat for that device |
 
 Changing the schedule is picked up by the phone on its next policy fetch (next run or heartbeat), with no
-re-enrolment.
+re-enrolment. The NAS target path and target folder are editable here **and** from the phone
+(**App → Settings → NAS target path**); the server stores the value and pushes it back on the next
+policy fetch, so both stay in sync.
 
-### 3.4 E-mail digest (optional) — **Settings → E-mail digest**
+### 3.4 E-mail: sync reports (default) and daily digest — **Settings → E-mail digest**
 
 Fill in host/port, STARTTLS or implicit TLS, credentials, from-address and recipients; press
-**Save SMTP settings**, then **Send test e-mail** (the test uses the saved settings). The digest itself
-is scheduled by `Digest:Enabled` and `Digest:SendHourLocal` in `appsettings.json` (see
-[configuration.md](./configuration.md#digest)). Leave the host and recipients empty to keep mail
-delivery disabled.
+**Save SMTP settings**, then **Send test e-mail** (the test uses the saved settings).
+
+- **Sync report (on by default).** After **every** phone backup pass — manual **Back up now** included —
+  and after every staging pass that stored files (manual **Run staging pass now** / **Run now** always),
+  the server sends one mail: `[FamilyPhotoSync] LucaPhone sync report — 3 new` with scanned, new,
+  already-archived and failed counts. A failure there never fails the backup, and a staging pass with
+  nothing new stays quiet (the folder poll runs every 30 s). Controlled by `Digest:NotifyOnSync`.
+- **Daily digest (off by default).** Scheduled by `Digest:Enabled` and `Digest:SendHourLocal`.
+
+Both use the SMTP settings above; see [configuration.md](./configuration.md#digest). Leave the host and
+recipients empty to keep mail delivery disabled. The phone must run the current app version because it
+posts `/api/sync/report` after each pass.
 
 ---
 
@@ -174,6 +185,9 @@ Or copy the APK to the phone and open it (allow "install unknown apps" for the f
    turn it on only after the server-side schedule for this device is enabled (see
    [§3.3](#33-phones--devices)). With the switch off the phone only backs up when you press
    **Back up now** or **Queue**.
+6. Review **Settings → On this phone**: keep the newest 60 days (default), never delete files whose
+   name starts with `keep`, and optionally ignore media older than N days (off by default). These
+   rules live only on the phone.
 
 Repeat on all three phones. Each phone has its own token; disabling or rotating one does not affect
 the others.
@@ -189,7 +203,8 @@ Once enrolled and switched on, nothing needs to be done by hand:
 | Every `PollingIntervalSeconds` (default 30 s) | `StagingIngestWorker` scans the desktop folders, waits out `FileSettleDelaySeconds`, ingests new files |
 | Every N minutes (default 15) | NAS health probe; stale SMB sessions are re-established |
 | Per device: `Daily` at `HH:mm`, or `Weekly` on `DayOfWeek` at `HH:mm` | WorkManager starts the backup on Wi-Fi (only when the phone switch is also on); uploads stream to the NAS |
-| Daily at `Digest:SendHourLocal` | Digest e-mail with counts, per-source totals, mapping errors and recent errors |
+| After every phone pass and every staging pass that stored files | Sync report e-mail (`Digest:NotifyOnSync`, on by default) with scanned/new/already-archived/failed counts |
+| Daily at `Digest:SendHourLocal` | Digest e-mail with counts, per-source totals, mapping errors and recent errors (`Digest:Enabled`, off by default) |
 
 Manual triggers are always available and ignore both switches and the schedule.
 
@@ -215,21 +230,30 @@ Manual triggers are always available and ignore both switches and the schedule.
 | Re-test the NAS after fixing a password | Settings → **Test connection**; Dashboard → **Check NAS** |
 | Send a test digest | Settings → **Send test e-mail** |
 | Back up a phone right now | Phone app → Dashboard → **Back up now** (any network, immediate) or **Queue** (background work, Wi-Fi) |
-| Free space on a phone | Phone app → Dashboard → **Delete verified copies** (no retention wait) |
+| Free space on a phone | Phone app → Dashboard → **Delete verified copies** (verified copies outside the keep window) |
 | See which files failed on a phone | Phone app → **Log** tab (or *See which files failed* on the Dashboard) |
 | Turn scheduled backups on/off | Phone app → Settings → **Automatic backup** switch (and the server switch in Devices → Edit) |
 
 ### 5.3 Freeing space on a phone
 
 Two paths, both safe: only files recorded as verified in the phone's ledger are ever deleted, so a file
-that failed to upload is never touched.
+that failed to upload is never touched. Both paths are also limited by the phone-only rules in
+**Phone app → Settings → On this phone**:
 
-- **Automatic reminder.** Files older than the retention window
-  (`AndroidClientPolicy:RetentionDays`, default 14, or the per-device override) trigger a notification
-  *"N verified item(s) older than the retention window can be removed"*.
+| Field | Default | Effect |
+| --- | --- | --- |
+| Keep the newest photos for (days) | `60` | Verified copies younger than this are never deleted, even when the server retention is shorter. `0` removes the floor |
+| Keep prefix | `keep` | Files whose name starts with it are never deleted. Empty disables it |
+| Ignore media older than (days) | `-1` (off) | Older media is not scanned, hashed or uploaded at all |
+
+- **Automatic reminder.** Files older than both the server retention
+  (`AndroidClientPolicy:RetentionDays`, default 14, or the per-device override) **and** the phone keep
+  window trigger a notification *"N verified item(s) are outside the keep window and can be removed"*.
+  A server retention of `0` keeps the reminder off.
 - **Manual.** Open the app → Dashboard → **Delete verified copies**. The card shows how many verified
-  items are still on the phone; the button deletes **all** of them, without waiting for the retention
-  window.
+  items are older than the phone keep window; the button deletes those. The server retention is only
+  the reminder trigger, so a long server retention does not block a manual cleanup. Photos and videos
+  from the last `keepDays` days — and anything matching the keep prefix — stay on the phone.
 
 In both cases Android shows **one** confirmation dialog for the whole batch. Android does not allow
 silent deletion of media owned by other apps; the single dialog is the platform limit, not a missing
@@ -242,9 +266,13 @@ tablet, smart TV) can browse the archive:
 
 | Page | Content |
 | --- | --- |
-| `/Gallery` | Years/months with file counts and sizes, newest first |
-| `/Gallery/Month?year=2026&month=11` | Tiles of the month, one filter button per folder (device / target folder); video and unsupported formats show a label instead of a thumbnail |
+| `/Gallery` | Years/months with file counts and sizes, newest first; filter buttons for **All folders**, **Root** (files straight under the date folder) and every target subfolder such as `LucaPhone` or `TestPhone` |
+| `/Gallery/Month?year=2026&month=11` | Tiles of the month with the same folder filter; video and unsupported formats show a label instead of a thumbnail |
 | `/Gallery/View?path=…` | Full-size preview (images) or inline player (videos) plus **Download original** |
+
+The filter matches the target folder a device (or staging mapping) writes to, so `2026/11/LucaPhone`
+and `2026/11/28/LucaPhone` both appear under **LucaPhone**, whatever the `DateFolderLayout`. Root
+files have no target folder (a device with an empty target folder or a direct staging write).
 
 Thumbnails are JPEGs (480 px longest side) generated by SkiaSharp and cached in
 `{DataDirectory}/thumbnails`. HEIC/RAW files cannot be previewed in most browsers — the page offers the
@@ -293,7 +321,7 @@ A duplicate upload shows `Everything is already backed up.` on the phone and add
 | --- | --- |
 | Change the NAS | Settings → new host/share/password → **Test connection**. Existing files stay where they are; new files follow the new root |
 | Change the archive layout | `AssetStorage:DateFolderLayout` (`Month` ↔ `Day`). Nothing is moved; only new files follow the new layout |
-| Move a device's files to another folder | Devices → Edit → **Target folder**. Nothing is moved; only new files follow the new value |
+| Move a device's files to another folder or NAS path | Devices → Edit → **Target folder** / **NAS target path** (or App → Settings → **NAS target path**). Nothing is moved; only new files follow the new value |
 | Move a local trial run to the service | UI settings live in the database, not in `appsettings.json` — point both runs at the same folders (or copy `data\*` including `keys\`) and see [operations.md](./operations.md#keeping-settings-when-moving-from-a-local-run-to-the-service) |
 | Move an already-enrolled phone to production | Re-scan the **production** QR (or keep the URL/port), see [android-client.md](./android-client.md#moving-a-phone-from-a-local-trial-to-production) |
 | Re-create a lost phone | Devices → **Rotate token** → re-scan the QR on the phone |

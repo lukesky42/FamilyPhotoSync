@@ -26,12 +26,19 @@ public sealed class SmtpOptions
     public int TimeoutSeconds { get; set; } = 30;
 }
 
-/// <summary>Bound from the <c>Digest</c> section: the daily email report (spec §1).</summary>
+/// <summary>Bound from the <c>Digest</c> section: the daily email report and the per-sync report (spec §1).</summary>
 public sealed class DigestOptions
 {
     public const string SectionName = "Digest";
 
+    /// <summary>Send the scheduled daily report at <see cref="SendHourLocal"/>.</summary>
     public bool Enabled { get; set; }
+
+    /// <summary>
+    /// Send a short report email after every sync (phone backup pass, staging pass that ingested files,
+    /// and every manual staging run). Independent of <see cref="Enabled"/>; requires SMTP + recipients.
+    /// </summary>
+    public bool NotifyOnSync { get; set; } = true;
 
     /// <summary>Local hour of day (0-23) at which the digest is sent.</summary>
     public int SendHourLocal { get; set; } = 20;

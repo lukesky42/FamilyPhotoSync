@@ -251,7 +251,7 @@ re-enter the NAS and SMTP passwords in the UI; **every device token becomes inva
 | Limit load during business hours | `MaxFilesPerPass` (e.g. 50) |
 | Very large videos rejected | `AndroidClientPolicy:MaxUploadBytes` ↑, then restart (Kestrel limit) |
 | More/less frequent NAS probing | Settings → health check interval |
-| Phones keep more/less data | `AndroidClientPolicy:RetentionDays` or per-device override |
+| Phones keep more/less data | App → Settings → **On this phone** (keep window, keep prefix, ignore-older cutoff); server-side `AndroidClientPolicy:RetentionDays` or the per-device override |
 
 Ingest itself is serialized by one in-process lock, so throughput is bounded by disk/network speed, not
 by CPU — tuning intervals only changes latency.

@@ -13,6 +13,8 @@ data class OnboardingPayload(
     val url: String,
     val token: String,
     val retentionDays: Int? = null,
+    val targetNasRoot: String? = null,
+    val targetSubfolder: String? = null,
 )
 
 @Serializable
@@ -41,6 +43,12 @@ data class ServerConfig(
     /** Local switch on this phone; automatic runs also need the server schedule to be enabled. */
     val automaticSyncEnabled: Boolean = false,
     val schedule: DeviceSchedule = DeviceSchedule(),
+    /** Full NAS root configured for this device; `null` = the server's configured share. */
+    val targetNasRoot: String? = null,
+    /** Resolved full path reported by the server, for display only. */
+    val targetNasRootEffective: String? = null,
+    /** Folder under `{yyyy}/{MM}` used by this device, for display only. */
+    val targetSubfolder: String? = null,
 )
 
 /** Response of `GET /api/sync/policy`. */
@@ -52,6 +60,24 @@ data class PolicyResponse(
     val requireSha256: Boolean,
     val allowedExtensions: List<String> = emptyList(),
     val schedule: DeviceSchedule = DeviceSchedule(),
+    val targetNasRoot: String? = null,
+    val targetNasRootEffective: String? = null,
+    val targetSubfolder: String? = null,
+)
+
+/** Body of `POST /api/sync/settings`; blank/null resets the device to the server's share. */
+@Serializable
+data class SyncSettingsRequest(
+    val targetNasRoot: String? = null,
+)
+
+/** Response of `POST /api/sync/settings`. */
+@Serializable
+data class SyncSettingsResponse(
+    val status: String,
+    val targetNasRoot: String? = null,
+    val targetNasRootEffective: String? = null,
+    val targetSubfolder: String? = null,
 )
 
 /** Response of `GET /api/sync/verify`. */
@@ -73,4 +99,14 @@ data class UploadResponse(
     val storedFileName: String? = null,
     val capturedAtLocal: String? = null,
     val renamedForCollision: Boolean = false,
+)
+
+/** Body of `POST /api/sync/report`: the counters of one finished backup pass. */
+@Serializable
+data class SyncReportRequest(
+    val scanned: Int,
+    val uploaded: Int,
+    val duplicated: Int,
+    val failed: Int,
+    val message: String? = null,
 )

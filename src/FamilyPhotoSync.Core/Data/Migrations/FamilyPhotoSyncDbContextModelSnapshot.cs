@@ -69,6 +69,10 @@ namespace FamilyPhotoSync.Core.Data.Migrations
                     b.Property<int>("ScheduleMinute")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("TargetNasRoot")
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("TargetSubfolder")
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");

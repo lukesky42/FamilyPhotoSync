@@ -34,3 +34,4 @@ android/.idea/
 ## OS noise
 .DS_Store
 Thumbs.db
+doc/ToDo.md

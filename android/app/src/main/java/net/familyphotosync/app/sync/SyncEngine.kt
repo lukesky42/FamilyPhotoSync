@@ -1,18 +1,19 @@
 package net.familyphotosync.app.sync
 
 import android.content.Context
+import net.familyphotosync.app.data.LocalPolicy
 import net.familyphotosync.app.data.ServerConfig
 import net.familyphotosync.app.data.SyncLogEntry
 import net.familyphotosync.app.data.SyncLogKind
 import net.familyphotosync.app.data.SyncLogStore
 import net.familyphotosync.app.data.SyncPreferences
+import net.familyphotosync.app.data.SyncReportRequest
 import net.familyphotosync.app.media.MediaItem
 import net.familyphotosync.app.media.MediaStoreScanner
 import net.familyphotosync.app.net.ApiException
 import net.familyphotosync.app.net.SyncApiClient
 import net.familyphotosync.app.work.SyncScheduler
 import java.time.Instant
-import java.time.LocalDateTime
 
 data class SyncProgress(
     val phase: String,
@@ -76,26 +77,47 @@ class SyncEngine(
             val policy = api.fetchPolicy(config)
             retentionDays = policy.retentionDays
 
-            if (policy.schedule != config.schedule) {
-                val updated = config.copy(schedule = policy.schedule)
-                prefs.config = updated
-                SyncScheduler.schedule(context, updated)
+            val syncedConfig = config.copy(
+                schedule = policy.schedule,
+                targetNasRoot = policy.targetNasRoot,
+                targetNasRootEffective = policy.targetNasRootEffective ?: config.targetNasRootEffective,
+                targetSubfolder = policy.targetSubfolder ?: config.targetSubfolder,
+            )
+
+            if (syncedConfig != config) {
+                prefs.config = syncedConfig
+                if (syncedConfig.schedule != config.schedule) {
+                    SyncScheduler.schedule(context, syncedConfig)
+                }
             }
 
             onProgress(SyncProgress(phase = "Scanning device media"))
+            val localPolicy = prefs.localPolicy
+            val nowMs = System.currentTimeMillis()
             val allItems = scanner.queryCandidates()
-            scanned = allItems.size
+            // Media older than the phone-side age cutoff is not even hashed or uploaded.
+            val items = allItems.filter { localPolicy.shouldScan(it.dateTakenMs, nowMs) }
+            scanned = items.size
 
             val known = prefs.verifiedKeys()
-            val pending = allItems.filterNot { it.ledgerKey in known }
+            val pending = items.filterNot { it.ledgerKey in known }
 
             if (pending.isEmpty()) {
                 prefs.lastError = null
-                val deletable = deletableItems(allItems, retentionDays)
+                val deletable = deletableItems(allItems, retentionDays, localPolicy, nowMs)
+                val summary = when {
+                    allItems.isEmpty() -> "No photos or videos on this device."
+                    scanned == 0 ->
+                        "Nothing has been checked: every item is older than the " +
+                            "${localPolicy.ignoreOlderThanDays} day ignore window."
+                    else -> "Everything is already backed up."
+                }
+                reportPass(config, scanned, uploaded, duplicated, failed, summary)
+
                 return SyncOutcome(
                     success = true,
                     scanned = scanned,
-                    summary = if (scanned == 0) "No photos or videos on this device." else "Everything is already backed up.",
+                    summary = summary,
                     deletableItems = deletable,
                 )
             }
@@ -202,6 +224,8 @@ class SyncEngine(
             prefs.lastRunAtMs = System.currentTimeMillis()
             prefs.lastError = if (failed > 0) "$failed item(s) could not be backed up." else null
 
+            reportPass(config, scanned, uploaded, duplicated, failed, prefs.lastError)
+
             return SyncOutcome(
                 success = failed == 0,
                 scanned = scanned,
@@ -209,7 +233,7 @@ class SyncEngine(
                 duplicated = duplicated,
                 failed = failed,
                 summary = summary,
-                deletableItems = deletableItems(allItems, retentionDays),
+                deletableItems = deletableItems(allItems, retentionDays, localPolicy, nowMs),
             )
         } catch (ex: kotlinx.coroutines.CancellationException) {
             throw ex
@@ -218,13 +242,24 @@ class SyncEngine(
         }
     }
 
-    /** Verified items older than the retention horizon (spec §1: delete after N days). */
-    fun deletableItems(items: List<MediaItem>, retentionDays: Int): List<MediaItem> {
+    /**
+     * Verified items the automatic reminder may offer for deletion: older than both the server
+     * retention and the phone-side keep window, and never those protected by the keep prefix.
+     */
+    fun deletableItems(
+        items: List<MediaItem>,
+        retentionDays: Int,
+        policy: LocalPolicy = prefs.localPolicy,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<MediaItem> {
         if (retentionDays <= 0) return emptyList()
 
         val known = prefs.verifiedKeys()
-        val horizon = LocalDateTime.now().minusDays(retentionDays.toLong())
-        return items.filter { it.ledgerKey in known && it.captureDateLocal.isBefore(horizon) }
+        val requiredDays = policy.autoCleanupAfterDays(retentionDays)
+        return items.filter {
+            it.ledgerKey in known &&
+                policy.canDeleteFromDevice(it.displayName, it.dateTakenMs, nowMs, requiredDays)
+        }
     }
 
     private fun recordFailure(item: MediaItem, statusCode: Int, message: String) {
@@ -240,7 +275,30 @@ class SyncEngine(
         )
     }
 
-    private fun fail(message: String): SyncOutcome {
+    /** Best effort: a missing report must never fail the backup itself. */
+    private suspend fun reportPass(
+        config: ServerConfig,
+        scanned: Int,
+        uploaded: Int,
+        duplicated: Int,
+        failed: Int,
+        message: String?,
+    ) {
+        runCatching {
+            api.reportSync(
+                config,
+                SyncReportRequest(
+                    scanned = scanned,
+                    uploaded = uploaded,
+                    duplicated = duplicated,
+                    failed = failed,
+                    message = message,
+                ),
+            )
+        }
+    }
+
+    private suspend fun fail(message: String): SyncOutcome {
         prefs.lastError = message
         prefs.lastRunAtMs = System.currentTimeMillis()
         log.add(
@@ -250,6 +308,9 @@ class SyncEngine(
                 message = message,
             ),
         )
+
+        prefs.config?.let { reportPass(it, scanned = 0, uploaded = 0, duplicated = 0, failed = 0, message = message) }
+
         return SyncOutcome(success = false, error = message)
     }
 

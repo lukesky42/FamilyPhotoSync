@@ -7,9 +7,15 @@
 <div class="page-head">
     <div>
         <h1>@Model.MonthTitle</h1>
-        <p class="subtitle">@Model.Entries.Count file(s) · @DisplayFormat.Bytes(Model.TotalBytes)</p>
+        <p class="subtitle">
+            @Model.Entries.Count file(s) · @DisplayFormat.Bytes(Model.TotalBytes)
+            @if (Model.FolderLabel is not null)
+            {
+                <text>· @Model.FolderLabel</text>
+            }
+        </p>
     </div>
-    <a class="btn" asp-page="/Gallery/Index">← All months</a>
+    <a class="btn" asp-page="/Gallery/Index" asp-route-folder="@Model.Folder">← All months</a>
 </div>
 
 @if (Model.Folders.Count > 1)
@@ -19,9 +25,9 @@
            asp-page="/Gallery/Month" asp-route-year="@Model.Year" asp-route-month="@Model.Month">All folders</a>
         @foreach (var folder in Model.Folders)
         {
-            <a class="btn btn-small @(string.Equals(Model.Folder, folder, StringComparison.OrdinalIgnoreCase) ? "btn-primary" : "")"
-               asp-page="/Gallery/Month" asp-route-year="@Model.Year" asp-route-month="@Model.Month" asp-route-folder="@folder">
-                @(string.IsNullOrEmpty(folder) ? "(month root)" : folder)
+            <a class="btn btn-small @(string.Equals(Model.Folder, folder.Token, StringComparison.OrdinalIgnoreCase) ? "btn-primary" : "")"
+               asp-page="/Gallery/Month" asp-route-year="@Model.Year" asp-route-month="@Model.Month" asp-route-folder="@folder.Token">
+                @folder.Label
             </a>
         }
     </div>

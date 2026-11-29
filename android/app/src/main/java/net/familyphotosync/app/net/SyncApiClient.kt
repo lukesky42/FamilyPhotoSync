@@ -7,6 +7,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import net.familyphotosync.app.data.PolicyResponse
 import net.familyphotosync.app.data.ServerConfig
+import net.familyphotosync.app.data.SyncReportRequest
+import net.familyphotosync.app.data.SyncSettingsRequest
+import net.familyphotosync.app.data.SyncSettingsResponse
 import net.familyphotosync.app.data.UploadResponse
 import net.familyphotosync.app.data.VerifyResponse
 import okhttp3.MediaType
@@ -49,6 +52,25 @@ class SyncApiClient(
         val request = requestBuilder(config, "/api/sync/verify?sha256=$sha256").get().build()
         execute(request) { body -> json.decodeFromString<VerifyResponse>(body) }
     }
+
+    /** Tells the server a pass finished so it can email the sync report. */
+    suspend fun reportSync(config: ServerConfig, report: SyncReportRequest): Unit = withContext(Dispatchers.IO) {
+        val body = json
+            .encodeToString(SyncReportRequest.serializer(), report)
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val request = requestBuilder(config, "/api/sync/report").post(body).build()
+        execute(request) { }
+    }
+
+    /** Changes the device's full NAS target path; `null` (or blank) resets to the server's share. */
+    suspend fun updateTargetNasRoot(config: ServerConfig, targetNasRoot: String?): SyncSettingsResponse =
+        withContext(Dispatchers.IO) {
+            val body = json
+                .encodeToString(SyncSettingsRequest.serializer(), SyncSettingsRequest(targetNasRoot))
+                .toRequestBody(JSON_MEDIA_TYPE)
+            val request = requestBuilder(config, "/api/sync/settings").post(body).build()
+            execute(request) { responseBody -> json.decodeFromString<SyncSettingsResponse>(responseBody) }
+        }
 
     /**
      * Streams [uri] to the server. [onProgress] receives the number of bytes written so far.
@@ -187,6 +209,8 @@ class SyncApiClient(
         private const val UNKNOWN_LENGTH = -1L
 
         private val EMPTY_BODY = ByteArray(0).toRequestBody("application/octet-stream".toMediaType())
+
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         /**
          * Long write timeout: multi-gigabyte videos over Wi-Fi. No call timeout so a slow but

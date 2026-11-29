@@ -144,7 +144,7 @@ object SyncNotifications {
 
         val text = when {
             missingPermission -> "Grant photo and video access to start backing up."
-            count > 0 -> "$count verified item(s) older than the retention window can be removed from this phone."
+            count > 0 -> "$count verified item(s) are outside the keep window and can be removed from this phone."
             else -> return
         }
 
